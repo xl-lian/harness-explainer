@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>document.documentElement.dataset.theme = localStorage.getItem("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");</script>
 <title>DeepSeek Harness 逐模块详解</title>
 <link rel="stylesheet" href="assets/site.css">
 </head>
@@ -165,6 +166,6 @@ flowchart TB
 </main>
 <script src="assets/nav.js"></script>
 <script src="assets/mermaid.min.js"></script>
-<script>mermaid.initialize({ startOnLoad: true, theme: 'default', securityLevel: 'strict' });</script>
+<script>mermaid.initialize({ startOnLoad: true, theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'default', securityLevel: 'strict' });</script>
 </body>
 </html>

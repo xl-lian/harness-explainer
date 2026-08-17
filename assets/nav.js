@@ -54,4 +54,19 @@
   var note = el('div', { class: 'note' });
   note.textContent = '本讲解站独立于仓库 docs/，面向「看懂」而非 API 参考。图用 Mermaid 渲染，离线可用。';
   sidebar.appendChild(note);
+
+  // 夜间模式切换：写入 localStorage 后刷新，让 mermaid 用对应主题重渲染
+  var toggle = el('button', { id: 'theme-toggle', type: 'button' });
+  function syncLabel() {
+    var dark = document.documentElement.dataset.theme === 'dark';
+    toggle.textContent = dark ? '☀️ 切换到日间模式' : '🌙 切换到夜间模式';
+  }
+  toggle.addEventListener('click', function () {
+    var next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('theme', next);
+    document.documentElement.dataset.theme = next;
+    location.reload();
+  });
+  syncLabel();
+  sidebar.appendChild(toggle);
 })();
