@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工具 tools — DeepSeek Harness 逐模块详解</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-page="tools" data-base="../">
+<aside id="sidebar"></aside>
+<main>
+<article>
+<div class="breadcrumb"><a href="../index.html">首页</a> / 工具 tools</div>
+<h1>④ 工具 <code>tools</code></h1>
+<p class="lead">模型的手：一个「工具注册表 + 受保护的执行管线」。注册表告诉模型「有哪些手」，执行管线把每次「伸手」安全地跑完，并在前后留出一串拦截关卡。</p>
+
+<div class="tagline"><b>一句话：</b>tools 是模型能用的手。注册表管「有哪些手」，执行管线管「每一次伸手怎么安全落地」。</div>
+
+<h2 id="why">解决什么问题</h2>
+<p>模型输出「我要调用工具 X，参数 …」时，不能真的让它直接执行任何东西。需要一层来做：① 告诉模型有哪些工具（schema 交给 system-prompt）；② 执行前就把 <code>tool/call</code> 入账（参数原文）；③ 让审批、权限、沙箱、超时、指标都能在执行前后插手；④ 把结果规范化后写回日志、交回模型。</p>
+
+<h2 id="layers">由粗到细</h2>
+<div class="layers">
+  <div class="layer"><div class="layer-title">它有两半<span class="coarse">第 0 层</span></div>
+    <p>注册表（有哪些工具）+ 执行管线（一次调用怎么跑）。</p></div>
+  <div class="layer"><div class="layer-title">执行是一串关卡<span class="coarse">第 1 层</span></div>
+    <p>pre → 守卫 → execute → post → finalize → result。每关都是拦截点。</p></div>
+  <div class="layer"><div class="layer-title">三关是瀑布，守卫是单向的<span class="coarse">第 2 层</span></div>
+    <p>pre / execute / post 是 waterfall（可改写、可短路）。中间的<b>单调守卫</b>只能否决、不能放行——后注册者永远无法把别人的拒绝翻回来。</p></div>
+  <div class="layer"><div class="layer-title">结果是判别联合<span class="coarse">第 3 层</span></div>
+    <p>成功（<code>isError: false</code>，带 execution-local 的 <code>value</code>）或失败（<code>isError: true</code>，带 <code>ToolFailure</code>）。失败绝不带 value。</p></div>
+  <div class="layer"><div class="layer-title">每个 agent 的手不同<span class="coarse">第 4 层</span></div>
+    <p>scoped 工具遮蔽同名全局；<code>restrict</code> 过滤全局工具集。某个 agent 看到的工具清单可以和别人不一样，且在 prompt 里和执行时一致。</p></div>
+</div>
+
+<h2 id="types">一次调用与它的结果</h2>
+<p>一次调用有一个<b>不可变身份</b> <code>ToolExecution</code>（名字、参数、调用者 agent、callId），贯穿整条管线。结果是一个<b>判别联合</b>：</p>
+<pre><code>// 成功：value 是 execution-local 的（不持久化）
+{ isError: false, value, content, meta?, additionalContexts?, concludesTurn? }
+// 失败：绝不带 value
+{ isError: true, error: { message, info? }, content, meta?, additionalContexts? }</code></pre>
+<div class="callout"><b>关键细节：</b><code>value</code> 只活在执行内部——loop 只持久化 <code>content</code>、<code>error</code>、<code>meta</code>；回放能重建「呈现」，但重建不出中间的规范 value。所以「要隐藏程序化 value」的监听器该 <code>block</code> 或替换它，而不是只替换 content。</div>
+
+<h2 id="diagram">架构图：一次工具调用的执行管线</h2>
+<figure class="figure">
+<pre class="mermaid">
+flowchart TD
+  CALL["模型消息里出现工具调用"] --> LOG1["写 tool/call 入日志（执行前，参数原文）"]
+  LOG1 --> PRE["tools/pre-execute 瀑布：allow / deny / ask"]
+  PRE -->|"allow"| GUARD["单调守卫：deny 或弃权（只能否决）"]
+  GUARD -->|"allow"| EXEC["tools/execute 瀑布：timeout / retry / metrics 环绕"]
+  EXEC --> BODY["工具 execute() 主体"]
+  BODY --> POST["tools/post-execute 瀑布：accept / block / replace"]
+  PRE -->|"deny"| POST
+  PRE -->|"ask"| APPROVE{"ctx.approval 一次性审批"}
+  APPROVE -->|"允许一次"| GUARD
+  APPROVE -->|"拒绝 / 无通道"| POST
+  POST --> FINAL["finalizeContent 收尾校验"]
+  FINAL --> RESULT["tools/result 通知（冻结的最终结果）"]
+  RESULT --> LOG2["写 tool/result 入日志（模型可见结果）"]
+</pre>
+<figcaption>图 · 执行管线。参数不可改（历史/审计/UI/执行要一致）；结果可在 post 阶段被替换，或被 block 成纠错反馈。</figcaption>
+</figure>
+
+<h2 id="decisions">三个瀑布各返回什么</h2>
+<pre><code>// pre：放行 / 否决 / 问用户（只有「允许一次」才放行）
+{ kind: 'allow' } | { kind: 'deny'; reason } | { kind: 'ask'; reason? }
+
+// post：接受（替换 content 或 value，绝不两者）/ 阻断成纠错反馈
+{ kind: 'accept'; content? } | { kind: 'accept'; value } | { kind: 'block'; feedback }</code></pre>
+<figure class="figure">
+<pre class="mermaid">
+flowchart TD
+  PRE["pre 瀑布"] -->|"allow"| G["守卫（只能 deny）"]
+  PRE -->|"deny"| D["结构化错误结果"]
+  PRE -->|"ask"| A{"审批"}
+  A -->|"允许一次"| G
+  A -->|"拒绝"| D
+  POST["post 瀑布"] -->|"accept（替换 content 或 value）"| R["最终结果"]
+  POST -->|"block（纠错反馈）"| E["isError 结果"]
+  G --> BODY["execute() 主体"]
+</pre>
+<figcaption>图 · 三个 Decision 如何汇聚成最终结果。</figcaption>
+</figure>
+
+<h2 id="sequence">时序：一次调用穿过关卡</h2>
+<figure class="figure">
+<pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant L as agent-loop
+  participant T as tools 管线
+  participant G as 守卫/审批
+  participant B as 工具 execute()
+  participant S as session
+  L->>T: execute(调用)
+  T->>S: tool/call（执行前入账）
+  T->>G: pre 瀑布 → 守卫 →（必要时）审批
+  G-->>T: 放行 / 否决
+  alt 放行
+    T->>B: 跑 execute() 主体
+    B-->>T: 结果（value / content）
+  else 否决
+    T-->>T: 生成结构化错误结果
+  end
+  T->>T: post 瀑布 → finalize → 冻结
+  T->>S: tool/result（入账）
+  T-->>L: 规范化后的最终结果
+</pre>
+<figcaption>时序 · 无论放行还是否决，都产生一条结构化结果；失败统一成 <code>isError</code>，不会把整轮对话带崩。</figcaption>
+</figure>
+
+<h2 id="present">工具想被怎么展示（UI 词汇）</h2>
+<p>工具的「渲染意图」是它设计的一部分，在定义时就定好。呈现方法是 <code>args</code> 的纯函数，provider 无关：</p>
+<table>
+<thead><tr><th>card 类型</th><th>用途</th></tr></thead>
+<tbody>
+<tr><td><code>generic</code></td><td>默认卡片；<code>locations</code> 标注它读/写的文件</td></tr>
+<tr><td><code>terminal</code></td><td>shell 命令 → 终端卡片（含 cwd）</td></tr>
+<tr><td><code>diff</code></td><td>文件创建/修改 → 内联 diff 卡片</td></tr>
+<tr><td><code>search</code></td><td>搜索结果（grep 匹配 / glob 路径）</td></tr>
+<tr><td><code>read</code></td><td>带行号的文件读取视图</td></tr>
+<tr><td><code>web</code></td><td>网页检索（search / fetch）</td></tr>
+</tbody>
+</table>
+
+<h2 id="terms">关键术语</h2>
+<dl>
+  <div class="term"><dt>ToolDefinition</dt><dd>schema + <code>execute()</code>，可选 <code>finalizeContent</code> 与 <code>presentCall/presentResult</code>。</dd></div>
+  <div class="term"><dt>ToolExecution</dt><dd>一次调用的不可变身份（name、arguments、agent、callId）；贯穿管线不变，杜绝「第二个不一致身份」。</dd></div>
+  <div class="term"><dt>单调守卫 ToolGuard</dt><dd>返回「否决理由」或 undefined；<b>没有 allow 结果</b>，监听顺序无法把拒绝变回放行。</dd></div>
+  <div class="term"><dt>executionMode</dt><dd>并行 vs 独占；只有精确 <code>true</code> 才算并行，未知/隐藏/异常一律按独占（fail-closed）。</dd></div>
+  <div class="term"><dt>concludesTurn</dt><dd>成功的工具结果可标记「提交后回合结束」。</dd></div>
+  <div class="term"><dt>finalizeContent</dt><dd>工具自有的、最后一道「纯内容」不变式，在结果冻结前恰好调用一次。</dd></div>
+</dl>
+
+<h2 id="relations">和谁协作</h2>
+<div class="relations">
+  <a href="session.html">session：写 tool/call 与 tool/result</a>
+  <a href="agent-loop.html">agent-loop：驱动执行、把结果交回模型</a>
+  <a href="system-prompt.html">system-prompt：工具 schema 从这里取</a>
+  <a href="agent.html">agent：作用域决定「谁看到哪些工具」</a>
+</div>
+
+<div class="prevnext">
+  <a href="llm.html"><span class="dir">上一篇</span><span class="t">← ③ LLM 适配 llm</span></a>
+  <a href="agent.html"><span class="dir">下一篇 · 谁在调用工具</span><span class="t">⑤ Agent 接口与作用域 →</span></a>
+</div>
+</article>
+<footer>DeepSeek Harness 讲解站 · 独立于仓库 docs/ · 图由 Mermaid 本地渲染</footer>
+</main>
+<script src="../assets/nav.js"></script>
+<script src="../assets/mermaid.min.js"></script>
+<script>mermaid.initialize({ startOnLoad: true, theme: 'default', securityLevel: 'strict' });</script>
+</body>
+</html>

@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>主循环 agent-loop — DeepSeek Harness 逐模块详解</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-page="agent-loop" data-base="../">
+<aside id="sidebar"></aside>
+<main>
+<article>
+<div class="breadcrumb"><a href="../index.html">首页</a> / 主循环 agent-loop</div>
+<h1>⑥ 主循环 <code>agent-loop</code></h1>
+<p class="lead">把前面五块「零件」串起来的驱动：反复「问模型 → 执行工具 → 记结果 → 再问」，直到模型说停、或某个策略介入让这一回合结束。它在每个关键节点派发事件，供插件拦截。</p>
+
+<div class="tagline"><b>一句话：</b>agent-loop 是循环本身。session、system-prompt、llm、tools 都是零件，它按固定顺序驱动它们，并在每个关键节点留出拦截口。</div>
+
+<h2 id="why">解决什么问题</h2>
+<p>记忆、提示词、模型、工具单独都动不起来。需要一个驱动来：认领输入、开回合、组装请求、问模型、记结果、执行工具、决定下一步、收尾。而且它必须「可换」——它是公共 <code>Agent</code> 契约的实现，扩展插件只依赖契约、不依赖它。</p>
+
+<h2 id="layers">由粗到细</h2>
+<div class="layers">
+  <div class="layer"><div class="layer-title">它是循环<span class="coarse">第 0 层</span></div>
+    <p>反复驱动其它模块，直到该停。</p></div>
+  <div class="layer"><div class="layer-title">两个词：turn 与 step<span class="coarse">第 1 层</span></div>
+    <p><b>step</b> = 一次模型请求 + 它引发的工具执行；<b>turn</b> = 零到多个 step，从认领输入开到「不再欠任何东西」才关。</p></div>
+  <div class="layer"><div class="layer-title">一个 step 的固定顺序<span class="coarse">第 2 层</span></div>
+    <p>claim → pre-step → 组装 → request → 收流 →（要工具就执行）→ 记结果 → 决定要不要下一步。</p></div>
+  <div class="layer"><div class="layer-title">拦截点各有派发模式<span class="coarse">第 3 层</span></div>
+    <p>决定/改写用 waterfall（必须调 <code>next()</code> 委托）；收尾检查用 serial（无 <code>next()</code>）。见下面的对照表。</p></div>
+  <div class="layer"><div class="layer-title">失败可以恢复<span class="coarse">第 4 层</span></div>
+    <p>请求失败走 <code>agent/request-error</code>（waterfall），监听器可返回 <code>retry</code>；否则原错误成为回合错误。</p></div>
+</div>
+
+<h2 id="events">事件清单与派发模式</h2>
+<table>
+<thead><tr><th>事件</th><th>模式</th><th>角色</th></tr></thead>
+<tbody>
+<tr><td><code>agent/pre-step</code></td><td>waterfall</td><td>决定模型看到什么：可改写/拒绝；拒绝或空的首次 claim 会关一个没花 step 的 durable turn</td></tr>
+<tr><td><code>agent/request</code></td><td>waterfall</td><td>拦截/改写请求（可换 provider/model/采样）</td></tr>
+<tr><td><code>llm/stream</code></td><td>waterfall</td><td>拦截流</td></tr>
+<tr><td><code>tools/pre-execute</code></td><td>waterfall</td><td>工具执行前：allow / deny / ask</td></tr>
+<tr><td><code>tools/execute</code></td><td>waterfall</td><td>工具执行环绕：timeout / retry / metrics</td></tr>
+<tr><td><code>tools/post-execute</code></td><td>waterfall</td><td>工具执行后：accept / block / replace</td></tr>
+<tr><td><code>agent/request-error</code></td><td>waterfall</td><td>请求失败恢复：返回 <code>retry</code> 或保留原错误</td></tr>
+<tr><td><code>agent/turn-stopping</code></td><td>serial（无 next）</td><td>回合收尾检查点，可介入叫停</td></tr>
+<tr><td><code>session/event</code></td><td>emit</td><td>广播每个入账的会话事件</td></tr>
+<tr><td><code>agent/status</code></td><td>emit</td><td>状态转换通知（idle / running）</td></tr>
+</tbody>
+</table>
+
+<h2 id="diagram">架构图：循环枢纽</h2>
+<figure class="figure">
+<pre class="mermaid">
+flowchart LR
+  LOOP["agent-loop 驱动（循环体）"]
+  LOOP -->|"① 开 turn、写事件"| S["session"]
+  LOOP -->|"② 组装 system + tools"| P["system-prompt"]
+  LOOP -->|"③ 发请求、收流"| M["llm"]
+  LOOP -->|"④ 执行工具"| T["tools"]
+  S -->|"派生历史，喂回下一步"| LOOP
+  M -->|"流式 chunk"| LOOP
+  T -->|"tool/result"| LOOP
+</pre>
+<figcaption>图 · loop 是枢纽：它不停地调用其余四块，session 派生的历史再喂回下一次请求，形成闭环。</figcaption>
+</figure>
+
+<h2 id="sequence">时序图：一个完整 turn 的生命周期</h2>
+<figure class="figure">
+<pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant U as 用户
+  participant A as Agent (inbox)
+  participant L as agent-loop
+  participant S as session
+  participant P as system-prompt
+  participant M as llm
+  participant T as tools
+
+  U->>A: followup(消息)
+  A->>L: 唤醒驱动
+  L->>S: turn/start（开回合）
+  L->>L: claim 下一步输入 + 一条排队消息
+  L->>P: agent/pre-step（可拒绝 / 改写）
+  P-->>L: enter(messages)
+  L->>S: step/start · user/message
+  L->>S: derive 派生模型历史
+  L->>P: 组装 system + tools
+  L->>M: agent/request → llm/stream
+  M-->>L: assistant/chunk × N
+  L->>S: assistant/message
+  alt 模型要调工具
+    L->>T: tool/call → 执行 → tool/result
+    L->>S: tool/call · tool/result
+    Note over L: 工具欠另一次请求 → 回到「组装」进入下一步
+  else 模型不再要工具
+    L->>L: agent/turn-stopping（收尾检查点）
+  end
+  L->>S: step/end · turn/end
+  L-->>A: agent/status = idle
+</pre>
+<figcaption>时序 · 一个 turn 里可能走多个 step；「模型要工具」就再走一遍（下一步），「不再要」就收尾。所有 durable 事实都写进 session。</figcaption>
+</figure>
+
+<h2 id="recovery">失败与压缩的触发点</h2>
+<ul>
+  <li><b>请求失败</b>：失败的 step 先关闭，把错误、事实、不可变重试策略、回合信号交给 <code>agent/request-error</code>。监听器做完修复后返回 <code>{ kind: 'retry' }</code>；没有恢复则结构化失败成为回合错误，这次尝试不提交任何正常的 assistant 消息或工具副作用。</li>
+  <li><b>上下文压缩（compaction）</b>：<code>agent/pre-step</code> 用于「请求派生前的压力」，<code>agent/request-error</code> 只用于「规范上下文溢出」。一旦触发，先做可选的工具结果裁剪，再选摘要。</li>
+</ul>
+
+<h2 id="terms">关键术语</h2>
+<dl>
+  <div class="term"><dt>turn</dt><dd>一次被接纳输入的排水，模型与工具都停（或策略介入）后结束。</dd></div>
+  <div class="term"><dt>step</dt><dd>一次模型请求 + 它引发的工具执行；turn 可含零到多步。</dd></div>
+  <div class="term"><dt>claim</dt><dd>从 inbox 认领「下一步输入 + 一条排队消息」。</dd></div>
+  <div class="term"><dt>agent/pre-step</dt><dd>waterfall：决定模型看到什么，可重写或拒绝（拒绝也关一个没花 step 的 durable turn）。</dd></div>
+  <div class="term"><dt>agent/request-error</dt><dd>waterfall：失败的恢复口，返回 retry 或保留原错误。</dd></div>
+  <div class="term"><dt>derive</dt><dd>从 session 日志重新推导模型历史——「模型可见 ⟺ 已入账」的落地。</dd></div>
+</dl>
+
+<h2 id="relations">和谁协作</h2>
+<div class="relations">
+  <a href="session.html">session：写事件、派生历史</a>
+  <a href="system-prompt.html">system-prompt：组装请求背景</a>
+  <a href="llm.html">llm：发请求、收流</a>
+  <a href="tools.html">tools：执行模型要调的工具</a>
+  <a href="agent.html">agent：实现它契约的正是本循环</a>
+</div>
+
+<div class="prevnext">
+  <a href="agent.html"><span class="dir">上一篇</span><span class="t">← ⑤ Agent 接口与作用域</span></a>
+  <a href="../index.html"><span class="dir">回到全景</span><span class="t">首页 · 总体架构 →</span></a>
+</div>
+</article>
+<footer>DeepSeek Harness 讲解站 · 独立于仓库 docs/ · 图由 Mermaid 本地渲染</footer>
+</main>
+<script src="../assets/nav.js"></script>
+<script src="../assets/mermaid.min.js"></script>
+<script>mermaid.initialize({ startOnLoad: true, theme: 'default', securityLevel: 'strict' });</script>
+</body>
+</html>

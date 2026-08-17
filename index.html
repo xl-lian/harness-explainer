@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeepSeek Harness 逐模块详解</title>
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body data-page="index" data-base="">
+<aside id="sidebar"></aside>
+<main>
+<article>
+<div class="breadcrumb">首页</div>
+<h1>DeepSeek Harness 逐模块详解</h1>
+<p class="lead">一个由粗到细的图解式讲解：先看全景，再逐个模块钻进去。每个模块一页，配架构图与时序图。</p>
+
+<div class="tagline"><b>一句话：</b>DeepSeek Harness 是一个「搭 AI agent 的积木框架」——一切都是插件（积木），每一块都能单独换掉，连模型接口、记忆、主循环都是积木。</div>
+
+<h2 id="read-first">先读：由粗到细的七层导读</h2>
+<div class="layers">
+  <div class="layer"><div class="layer-title">它是什么<span class="coarse">第 0 层</span></div>
+    <p>一个搭 AI agent 的积木框架。agent = 一个会自己动手干活的 AI；harness 给你积木和插槽板，你按需拼。</p></div>
+  <div class="layer"><div class="layer-title">它解决什么问题<span class="coarse">第 1 层</span></div>
+    <p>光有大模型只会聊天。要让它读文件、跑命令、搜网页、记住对话，需要一整套外围：记忆、模型接口、工具、主循环。harness 把这套东西标准化并拼起来。</p></div>
+  <div class="layer"><div class="layer-title">最小骨架：四块积木<span class="coarse">第 2 层</span></div>
+    <p>① 记忆（session）② 大脑（llm）③ 手（tools）④ 循环（agent-loop）。记忆是唯一事实来源，其余都可换。</p></div>
+  <div class="layer"><div class="layer-title">积木怎么协作：两条规则<span class="coarse">第 3 层</span></div>
+    <p>规则一：靠名字（<code>ctx.tools</code> 等）找对方，不直接 import 实现。规则二：靠「事件」通知别人（喊话 + 收听）。</p></div>
+  <div class="layer"><div class="layer-title">一次对话怎么跑：turn / step<span class="coarse">第 4 层</span></div>
+    <p>一个 turn 里走多个 step；每个 step = 问模型一次 + 执行它要调的工具。每一步干了什么、模型说了什么，全写进记忆。</p></div>
+  <div class="layer"><div class="layer-title">怎么拼积木：profile / bundle / patch<span class="coarse">第 5 层</span></div>
+    <p>拼法写在配置里，patch 像补丁一样盖在默认拼法上。换模型、加工具、换沙箱，很多时候就是改配置。</p></div>
+  <div class="layer"><div class="layer-title">怎么扩展 / 替换：能力三件套<span class="coarse">第 6 层</span></div>
+    <p>每种能力拆成「定义 / 实现 / 使用」三件套。造新积木 = 注册一块；换积木 = 只换「实现」那块；半路插手 = 订阅事件。</p></div>
+</div>
+
+<h2 id="overview">总体架构图</h2>
+<p>核心脊柱全景：六个模块 + 它们之间的数据流。方框是「积木」，箭头是「谁驱动谁、谁把数据交给谁」。</p>
+
+<figure class="figure">
+<pre class="mermaid">
+flowchart LR
+  subgraph CTX["context 插槽板 · 一切都是插件"]
+    direction LR
+    LOOP["agent-loop&lt;br/&gt;主循环：反复驱动"]
+    AGENT["agent&lt;br/&gt;Agent 接口 + 存活注册表"]
+    PROMPT["system-prompt&lt;br/&gt;组装提示词与工具 schema"]
+    LLM["llm&lt;br/&gt;模型适配层：发请求 / 收流"]
+    TOOLS["tools&lt;br/&gt;工具注册表 + 执行管线"]
+    SESSION["session&lt;br/&gt;会话日志：唯一事实来源"]
+  end
+  USER(["用户 / UI / SDK"])
+  USER -->|"followup · steer · inject"| AGENT
+  AGENT -->|"inbox 唤醒驱动"| LOOP
+  LOOP -->|"组装 system + tools"| PROMPT
+  PROMPT -->|"渲染好的提示词 + schema"| LOOP
+  LOOP -->|"agent/request → llm/stream"| LLM
+  LLM -->|"流式 chunk"| LOOP
+  LOOP -->|"tool/call → 执行"| TOOLS
+  TOOLS -->|"tool/result"| LOOP
+  LOOP -->|"写 turn/step/message 事件"| SESSION
+  SESSION -->|"derive 派生模型历史"| LOOP
+</pre>
+<figcaption>图 1 · 核心脊柱总体架构。记忆（session）是中心：loop 写它、又从它派生历史喂回模型。</figcaption>
+</figure>
+
+<h2 id="step-flow">一次 step 的时序图</h2>
+<figure class="figure">
+<pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant U as 用户/UI
+  participant L as agent-loop
+  participant S as session
+  participant P as system-prompt
+  participant M as llm
+  participant T as tools
+
+  U->>L: followup(消息)
+  L->>S: turn/start（开回合，写日志）
+  L->>S: user/message（用户消息入日志）
+  L->>P: 组装 system prompt + 工具 schema
+  P-->>L: 渲染结果
+  L->>M: agent/request → llm/stream
+  M-->>L: 流式 chunk × N
+  L->>S: assistant/chunk × N + assistant/message
+  L->>T: tool/call（模型要调工具）
+  T-->>L: tool/result（执行结果）
+  L->>S: tool/call + tool/result（入日志）
+  L->>S: step/end · turn/end（收尾）
+  L-->>U: agent/status = idle
+</pre>
+<figcaption>图 2 · 一个 step 的生命周期。所有「入日志」都是往 session 追加，模型下一轮看到的历史就是从这些事件重新派生的。</figcaption>
+</figure>
+
+<h2 id="rules">两条协作规则</h2>
+<figure class="figure">
+<pre class="mermaid">
+flowchart LR
+  subgraph R1["规则一：靠名字找对方（服务）"]
+    A["插件 A"] -->|"ctx.tools / ctx.llm / ctx.sessions"| SV["服务（按 key 找到，不 import 实现）"]
+  end
+  subgraph R2["规则二：靠事件通知（喊话 + 收听）"]
+    E["核心代码：emit('tools/result', ...)"] -->|"广播"| L1["订阅者 1（遥测）"]
+    E -->|"广播"| L2["订阅者 2（UI）"]
+  end
+</pre>
+<figcaption>图 3 · 积木之间不直接 import 对方：用「名字」找服务，用「事件」做通知。派发方不知道、也不该知道有谁在听。</figcaption>
+</figure>
+
+<h2 id="seam">能力三件套（seam）</h2>
+<figure class="figure">
+<pre class="mermaid">
+flowchart LR
+  DEF["定义 Service Definition&lt;br/&gt;声明接口 + ctx key"]
+  IMP["实现 Service Provider&lt;br/&gt;真正干活（可多个）"]
+  USE["使用 Consumer&lt;br/&gt;通常是模型可见工具"]
+  IMP -->|"实现"| DEF
+  USE -->|"注入使用"| DEF
+</pre>
+<figcaption>图 4 · 每种能力拆成「定义 / 实现 / 使用」。换 provider 只换「实现」那块，定义和使用不动；缺任何一角都不成其为 seam。</figcaption>
+</figure>
+
+<h2 id="composition">组合层：profile / bundle / patch</h2>
+<figure class="figure">
+<pre class="mermaid">
+flowchart TB
+  B1["dsh-base（基础层：模型、工具、持久化、沙箱、审批）"]
+  B2["dsh-web-app / dsh-headless（应用层）"]
+  B3["profile 的 cordis.patch.yml"]
+  B4["home 层 patch"]
+  B5["--patch overlay"]
+  B1 --> B2 --> B3 --> B4 --> B5
+</pre>
+<figcaption>图 5 · 启动时按此顺序把层叠成一个插件树；后层可替换前层的任意一行。</figcaption>
+</figure>
+
+<h2 id="modules">核心脊柱：六个模块</h2>
+<p>按「从数据到动作」的顺序读：先看懂记忆（session），再看出力气的手（tools），最后看把它们串起来的循环（agent-loop）。</p>
+
+<div class="relations">
+  <a href="modules/session.html">① 会话日志 session</a>
+  <a href="modules/system-prompt.html">② 系统提示词 system-prompt</a>
+  <a href="modules/llm.html">③ LLM 适配 llm</a>
+  <a href="modules/tools.html">④ 工具 tools</a>
+  <a href="modules/agent.html">⑤ Agent 接口与作用域</a>
+  <a href="modules/agent-loop.html">⑥ 主循环 agent-loop</a>
+</div>
+
+<h3 id="memory-chain">记忆链（session 的延伸）</h3>
+<p>「记忆」不只一个模块：<b>存（session）→ 落盘（persistence）→ 压缩（compaction）→ 查（query）</b>，是一条链。</p>
+<div class="relations">
+  <a href="modules/persistence.html">⑦ 持久化 persistence</a>
+  <a href="modules/compaction.html">⑧ 压缩 compaction</a>
+  <a href="modules/session-query.html">⑨ 检索 session-query</a>
+</div>
+
+<div class="callout"><b>阅读建议：</b>每个模块页都是同一套结构——「一句话定位 → 解决什么 → 由粗到细 → 关键类型/机制 → 架构图 →（可选）时序图 → 关键术语 → 和谁协作」。图是重点，先看图再看字，会快很多。</div>
+
+<div class="prevnext">
+  <a href="modules/session.html"><span class="dir">下一篇 · 从数据开始</span><span class="t">① 会话日志 session →</span></a>
+</div>
+</article>
+<footer>DeepSeek Harness 讲解站 · 独立于仓库 docs/ · 图由 Mermaid 本地渲染</footer>
+</main>
+<script src="assets/nav.js"></script>
+<script src="assets/mermaid.min.js"></script>
+<script>mermaid.initialize({ startOnLoad: true, theme: 'default', securityLevel: 'strict' });</script>
+</body>
+</html>

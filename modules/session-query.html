@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>会话检索 session-query — DeepSeek Harness 逐模块详解</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-page="session-query" data-base="../">
+<aside id="sidebar"></aside>
+<main>
+<article>
+<div class="breadcrumb"><a href="../index.html">首页</a> / 记忆链 / 检索 session-query</div>
+<h1>⑨ 会话检索 <code>session-query</code></h1>
+<p class="lead">「查历史」的词汇表：跨会话列举、过滤、全文搜索、血统追踪、有界事件读取、事件关系追踪，覆盖「活会话优先（live-preferred）的逻辑会话语料」。</p>
+
+<div class="tagline"><b>一句话：</b>存住（session + persistence）之后要能查。session-query 定义一套 provider 无关的查询词汇，SQLite provider 负责具体的全文索引。</div>
+
+<h2 id="why">解决什么问题</h2>
+<p>历史落盘后，要能回答：有哪些会话？某个会话里发生过什么？哪条消息被替换了？谁 fork 了谁？全文搜一句话在哪出现过？——这些查询要面对「同一个 id 既可能在活内存、也可能在持久化后端」的复杂性，还要把「当前上下文 / 被遮蔽 / 纯日志」三类事件分清楚。</p>
+
+<h2 id="layers">由粗到细</h2>
+<div class="layers">
+  <div class="layer"><div class="layer-title">它是「查历史」的词汇<span class="coarse">第 0 层</span></div>
+    <p>跨会话列举、过滤、搜索、追踪。</p></div>
+  <div class="layer"><div class="layer-title">live-preferred 语料<span class="coarse">第 1 层</span></div>
+    <p>同一 id 同时存在于活内存和持久化后端时，<b>优先读活内存</b>。</p></div>
+  <div class="layer"><div class="layer-title">每个事件有 surface 分类<span class="coarse">第 2 层</span></div>
+    <p><code>current</code>（当前模型上下文）/ <code>shadowed</code>（被 replace 遮蔽）/ <code>log-only</code>（纯日志）。分类用和派生历史同一个 <code>foldSurface()</code>。</p></div>
+  <div class="layer"><div class="layer-title">过滤器 AND / OR<span class="coarse">第 3 层</span></div>
+    <p>过滤器数组 AND 组合；一个 list 子句内的 values OR 组合；区间是闭区间。</p></div>
+  <div class="layer"><div class="layer-title">全文搜索 + 游标分页<span class="coarse">第 4 层</span></div>
+    <p>查询当「数据」解释（不是 FTS 语法）；opaque 游标绑定到规范化查询 + 元数据过滤器 + limit。</p></div>
+</div>
+
+<h2 id="surface">surface 三分类</h2>
+<figure class="figure">
+<pre class="mermaid">
+flowchart TD
+  LOG["完整日志"]
+  LOG --> CUR["current：当前模型上下文（未被遮蔽的 surface 节点）"]
+  LOG --> SHA["shadowed：被 replace 遮蔽（compaction 后）"]
+  LOG --> LON["log-only：纯日志（turn/step、chunk、todo、request/header…）"]
+  CUR --> HIST["派生历史用 current"]
+  SHA -.->|"不进派生历史，但仍可查"| QUERY["检索仍能命中"]
+  LON -.->|"部分贡献语义文本"| QUERY
+</pre>
+<figcaption>图 · 三类 surface：current 进派生历史；shadowed 是被压缩遮蔽的旧节点，仍可被检索；log-only 里只有部分（消息/推理/工具/失败等）贡献可搜索文本。</figcaption>
+</figure>
+
+<h2 id="filters">过滤器</h2>
+<p>会话过滤器（<code>filterSessions</code>）与事件过滤器（<code>filterEvents</code>）：</p>
+<table>
+<thead><tr><th>会话过滤器</th><th>事件过滤器</th></tr></thead>
+<tbody>
+<tr><td><code>id</code> / <code>cwd</code> / <code>parent</code>（list，OR）</td><td><code>type</code> / <code>surface</code>（list，OR）</td></tr>
+<tr><td><code>created-at</code>（闭区间）</td><td><code>seq</code> / <code>time</code>（闭区间）</td></tr>
+<tr><td><code>availability</code>（live/persisted）</td><td><code>text</code>（字面、大小写不敏感、空白灵活的语义文本扫描）</td></tr>
+</tbody>
+</table>
+<p>事件 <code>text</code> 子句是 provider 无关的正则扫描，独立于全文 provider。消息、推理、工具调用/结果、被阻断的 prompt、todo、失败/状态详情都贡献语义文本；结构事件和流 chunk 不贡献。</p>
+
+<h2 id="diagram">架构图：live-preferred 语料 + 查询</h2>
+<figure class="figure">
+<pre class="mermaid">
+flowchart LR
+  LIVE["活会话 ctx.sessions"] -->|"优先"| CORPUS["live-preferred 逻辑语料"]
+  PERSIST["持久化后端（jsonl/sqlite）"] --> CORPUS
+  CORPUS --> Q["ctx.sessionQuery"]
+  Q --> FS["filterSessions / filterEvents"]
+  Q --> SEARCH["searchSessions / searchEvents（全文）"]
+  Q --> TRACE["lineage / event trace / bounded read"]
+  SEARCH --> IDX["SQLite provider：全文索引生命周期"]
+</pre>
+<figcaption>图 · 查询面统一从「live-preferred 语料」读，provider 无关的过滤器/搜索/追踪由 Definition 拥有，SQLite 只拥有具体的全文索引。</figcaption>
+</figure>
+
+<h2 id="search">全文搜索与游标</h2>
+<ul>
+  <li><code>searchSessions()</code>：按「最强匹配事件」对整个语料分组；<code>searchEvents()</code>：搜单个会话。</li>
+  <li>请求绑定一个 <b>opaque 游标</b>到「规范化查询 + 元数据过滤器 + limit」；<code>nextCursor</code> 分页，末页无游标。</li>
+  <li><code>query</code> 当数据解释，<b>永远不当作可执行 FTS 语法</b>。</li>
+  <li>命中带一个<b>有界纯文本摘录</b>（snippet）。</li>
+</ul>
+
+<h2 id="trace">血统与事件关系</h2>
+<ul>
+  <li><b>lineage</b>：<code>SessionLineageTrace</code> 给出已知祖先（近→远）和递归后代森林；<code>complete</code> 判别式区分「完整根」与「首个不在语料里的父 id」。</li>
+  <li><b>事件关系</b>：<code>SessionEventTrace</code> 区分「位置遮蔽」与「引用来源」——<code>replacedBy</code>（直接位置替换）、<code>replacementChain</code>（到最终替换）、<code>sourceEventSeqs</code>（引用的更早事件）、<code>derivedEventSeqs</code>（引用它的更晚事件）。</li>
+  <li><b>有界读取</b>：<code>SessionEventReadRequest</code> 给一个 seq + 前后邻居数，返回完整目标事件 + 有界原始日志窗口。</li>
+</ul>
+
+<h2 id="terms">关键术语</h2>
+<dl>
+  <div class="term"><dt>SessionEventSurface</dt><dd><code>current</code> / <code>shadowed</code> / <code>log-only</code> 三分类，用 <code>foldSurface()</code> 计算。</dd></div>
+  <div class="term"><dt>SessionRecord</dt><dd>一个逻辑会话的轻量身份 + 源可用性（<code>live</code> / <code>persisted</code>）。</dd></div>
+  <div class="term"><dt>SessionSearchCursor</dt><dd>provider 拥有的不透明续页令牌，绑定到规范化请求。</dd></div>
+  <div class="term"><dt>语义文本</dt><dd>第一方可搜索文本：消息、推理、工具调用/结果、blocked prompt、todo、失败/状态；结构事件与 chunk 不参与。</dd></div>
+  <div class="term"><dt>错误码</dt><dd>闭合的 17 个 <code>SESSION_QUERY_*</code> 码，区分请求校验、缺失目标、malformed surface、可选后端失败、搜索被禁用、源元数据冲突。</dd></div>
+</dl>
+
+<h2 id="relations">和谁协作</h2>
+<div class="relations">
+  <a href="session.html">session：被查询的日志与 surface</a>
+  <a href="persistence.html">persistence：语料的持久化来源</a>
+  <a href="compaction.html">compaction：产生 shadowed 节点与 replace 关系</a>
+</div>
+
+<div class="prevnext">
+  <a href="compaction.html"><span class="dir">上一篇</span><span class="t">← ⑧ 压缩 compaction</span></a>
+  <a href="../index.html"><span class="dir">回到全景</span><span class="t">首页 · 总体架构 →</span></a>
+</div>
+</article>
+<footer>DeepSeek Harness 讲解站 · 独立于仓库 docs/ · 图由 Mermaid 本地渲染</footer>
+</main>
+<script src="../assets/nav.js"></script>
+<script src="../assets/mermaid.min.js"></script>
+<script>mermaid.initialize({ startOnLoad: true, theme: 'default', securityLevel: 'strict' });</script>
+</body>
+</html>

@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>上下文压缩 compaction — DeepSeek Harness 逐模块详解</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-page="compaction" data-base="../">
+<aside id="sidebar"></aside>
+<main>
+<article>
+<div class="breadcrumb"><a href="../index.html">首页</a> / 记忆链 / 压缩 compaction</div>
+<h1>⑧ 上下文压缩 <code>compaction</code></h1>
+<p class="lead">记忆太长、超出上下文窗口时，把它「摘要」掉。它不删除历史，而是往日志追加摘要、再用 <code>surface replace</code> 遮蔽旧区间——日志完整，模型只看到摘要。</p>
+
+<div class="tagline"><b>一句话：</b>compaction 是「可选能力」（不是脊柱）。它把一段又旧又长的历史换成一个摘要节点，用 surface 的 replace 遮蔽，日志本身一个字都不删。</div>
+
+<h2 id="why">解决什么问题</h2>
+<p>一个长任务可能积累海量历史，塞不进模型的上下文窗口。但「删历史」是危险的——那些事件已经持久化、可能还要审计/回放。所以 compaction 用<b>遮蔽</b>代替删除：日志保持完整，派生历史「看不见」被摘要的部分，只看见新摘要。</p>
+
+<h2 id="layers">由粗到细</h2>
+<div class="layers">
+  <div class="layer"><div class="layer-title">它是可选能力，不是脊柱<span class="coarse">第 0 层</span></div>
+    <p>像 bash 一样拆三件套：Definition（<code>ctx.compaction</code>）、Provider（<code>compaction-basic</code>）、Consumer（<code>command-compact</code> 命令）。</p></div>
+  <div class="layer"><div class="layer-title">核心是「遮蔽」，不是「删除」<span class="coarse">第 1 层</span></div>
+    <p>摘要骑在一个 <code>user/message</code> + <code>surfaceOp: replace</code> 上，遮蔽一段旧的 surface 节点。</p></div>
+  <div class="layer"><div class="layer-title">三次事件 = 一把锁<span class="coarse">第 2 层</span></div>
+    <p><code>compaction/start</code>（拿锁）→ <code>summary</code> → <code>compaction/end</code>（放锁）。锁最后才放，崩溃会产生「有 start 无 end」的可检测孤儿锁。</p></div>
+  <div class="layer"><div class="layer-title">两种触发<span class="coarse">第 3 层</span></div>
+    <p><code>pressure</code>（<code>agent/pre-step</code> 序列，请求派生前）vs <code>context-overflow</code>（<code>agent/request-error</code> 规范溢出）。</p></div>
+  <div class="layer"><div class="layer-title">可选：先裁剪工具结果<span class="coarse">第 4 层</span></div>
+    <p>范围选择前，可选地调用 <code>toolResultPruner</code> 把超大工具结果替换成精简版，再重新计量。</p></div>
+</div>
+
+<h2 id="events">compaction/* 三个日志事件</h2>
+<p>它们通过 declaration merging 扩展 <code>SessionEventMap</code>，全部 <b>log-only</b>（不进 surface、不产出模型消息）：</p>
+<table>
+<thead><tr><th>事件</th><th>数据</th><th>角色</th></tr></thead>
+<tbody>
+<tr><td><code>compaction/start</code></td><td><code>{ turn }</code></td><td>拿日志记录的锁；数字 = 自动回合，null = 手动独立尝试</td></tr>
+<tr><td><code>compaction/summary</code></td><td>summary、rawOutput?、llmStreamCall?、shadowedRange、shadowedSeqs、shadowedTokenCount、provider、model、maxTokens?、usage?</td><td>摘要投影 + 被遮蔽的范围/序号/估计 token 数 + 摘要调用的信封（让请求可从「日志 + 代码」重建）</td></tr>
+<tr><td><code>compaction/end</code></td><td><code>{ turn, error? }</code></td><td>用同样的 owner 放锁（error 记录失败尝试）</td></tr>
+</tbody>
+</table>
+
+<h2 id="surface">遮蔽机制：summary 如何进 surface</h2>
+<figure class="figure">
+<pre class="mermaid">
+flowchart TD
+  LOG["完整日志"]
+  subgraph SURF["有序消息面 surface"]
+    E1["旧事件 1（被遮蔽）"]
+    E2["旧事件 2（被遮蔽）"]
+    E3["旧事件 3（被遮蔽）"]
+    SUM["新摘要节点（user/message，surfaceOp replace）"]
+  end
+  LOG -->|"追加 compaction/start · summary · end（log-only）"| LOCK["锁记录"]
+  SUM -.->|"replace [E1..E3] 遮蔽"| E1 & E2 & E3
+  SURF --> HIST["派生历史：只看到摘要，看不到 E1/E2/E3"]
+</pre>
+<figcaption>图 · 摘要事件本身 log-only；真正进 surface 的是一个带 <code>replace</code> 的 <code>user/message</code>，它遮蔽旧区间。日志里旧事件原封不动。</figcaption>
+</figure>
+
+<h2 id="diagram">架构图：三件套与触发点</h2>
+<figure class="figure">
+<pre class="mermaid">
+flowchart LR
+  subgraph SEAM["compaction 三件套"]
+    DEF["Definition ctx.compaction"]
+    IMP["Provider compaction-basic"]
+    USE["Consumer command-compact（人类命令）"]
+  end
+  IMP -->|"实现"| DEF
+  USE -->|"使用"| DEF
+  PRE["agent/pre-step（pressure）"] -->|"compactIfNeeded"| DEF
+  ERR["agent/request-error（context-overflow）"] -->|"compactIfNeeded"| DEF
+  DEF -->|"可选先裁剪"| PRUNE["toolResultPruner"]
+  DEF -->|"摘要调用"| LLM["ctx.llm"]
+</pre>
+<figcaption>图 · compaction 是脊柱之外的接缝；压力在请求派生前、规范溢出在失败恢复时触发；裁剪器在范围选择前可选运行。</figcaption>
+</figure>
+
+<h2 id="sequence">时序：一次 compaction 的完整生命周期</h2>
+<figure class="figure">
+<pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant L as agent-loop
+  participant C as ctx.compaction 引擎
+  participant P as pruner（可选）
+  participant M as ctx.llm
+  participant S as session
+  L->>C: compactIfNeeded(agent, pressure/overflow)
+  C->>S: compaction/start（拿锁，先入账）
+  opt 需要裁剪
+    C->>P: 裁剪超大工具结果
+    P-->>C: PruneResult（替换 + 减少的码点）
+  end
+  C->>M: 摘要调用（llm/stream）
+  M-->>C: 摘要 ContentBlock[]
+  C->>S: compaction/summary（入账，log-only）
+  C->>S: user/message + surfaceOp replace（遮蔽旧区间，唯一 surface 变更）
+  C->>S: compaction/end（放锁，最后入账）
+  C-->>L: CompactionResult（startSeq/summarySeq/endSeq/shadowedSeqs/…）
+</pre>
+<figcaption>时序 · 锁在最后释放：如果中途崩溃，会留下「有 start 无 end」的孤儿锁，可被检测并处理，而不是假装压缩完成了。</figcaption>
+</figure>
+
+<h2 id="result">CompactionResult 与一个坑</h2>
+<pre><code>interface CompactionResult {
+  compactionId        // 本次压缩的稳定身份
+  startSeq / summarySeq / endSeq   // 三个事件各自的 seq
+  summary: ContentBlock[]           // 后端产出的摘要
+  shadowedRange: { start, end }     // 被遮蔽的 surface 边界
+  shadowedSeqs: number[]            // 被遮蔽节点的权威集合（surface 顺序）
+  shadowedTokenCount: number        // 估计的被遮蔽 token 数
+}</code></pre>
+<div class="callout"><b>注意：</b><code>shadowedRange</code> 是「surface 位置跨度」，不是数字区间。前一次 replace 可能把一个更高 seq 的摘要节点落在一个更老区间的位置上，所以 <code>start</code> 可能<b>大于</b> <code>end</code>。被遮蔽节点的权威集合是 <code>shadowedSeqs</code>。</div>
+
+<h2 id="terms">关键术语</h2>
+<dl>
+  <div class="term"><dt>CompactionTrigger</dt><dd><code>pressure</code>（普通压力）或 <code>context-overflow</code>（确认溢出，可更激进）。</dd></div>
+  <div class="term"><dt>compactNow / compactRegion</dt><dd>前者在回合间作维护任务、低于压力时也做一次有效减排；后者压缩一个显式 inclusive surface 区间。</dd></div>
+  <div class="term"><dt>孤儿锁</dt><dd><code>compaction/start</code> 无配对 <code>end</code>——锁最后释放的产物，可检测；<code>session/end-seed</code> 之前的孤儿锁是旧生命周期的过期证据，忽略。</dd></div>
+  <div class="term"><dt>toolPairingBalanced</dt><dd>区域边界保持「工具调用/结果」配对（但不保持整回合），允许一个超大回合里已关闭的早期 step 被压缩。</dd></div>
+  <div class="term"><dt>ManualCompactionErrorCode</dt><dd>busy / cancelled / changed / summary / commit / persistence；<code>changed</code> 和 <code>summary</code> 不动 surface，但仍关闭并持久化失败尝试。</dd></div>
+</dl>
+
+<h2 id="relations">和谁协作</h2>
+<div class="relations">
+  <a href="session.html">session：扩展 SessionEventMap、走 surface replace</a>
+  <a href="persistence.html">persistence：摘要与锁记录同样落盘</a>
+  <a href="llm.html">llm：摘要调用走 ctx.llm.stream</a>
+  <a href="agent-loop.html">agent-loop：pressure 与 overflow 的触发点</a>
+</div>
+
+<div class="prevnext">
+  <a href="persistence.html"><span class="dir">上一篇</span><span class="t">← ⑦ 持久化 persistence</span></a>
+  <a href="session-query.html"><span class="dir">下一篇 · 查历史</span><span class="t">⑨ 检索 session-query →</span></a>
+</div>
+</article>
+<footer>DeepSeek Harness 讲解站 · 独立于仓库 docs/ · 图由 Mermaid 本地渲染</footer>
+</main>
+<script src="../assets/nav.js"></script>
+<script src="../assets/mermaid.min.js"></script>
+<script>mermaid.initialize({ startOnLoad: true, theme: 'default', securityLevel: 'strict' });</script>
+</body>
+</html>

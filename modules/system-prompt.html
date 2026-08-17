@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>系统提示词 system-prompt — DeepSeek Harness 逐模块详解</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-page="system-prompt" data-base="../">
+<aside id="sidebar"></aside>
+<main>
+<article>
+<div class="breadcrumb"><a href="../index.html">首页</a> / 系统提示词 system-prompt</div>
+<h1>② 系统提示词 <code>system-prompt</code></h1>
+<p class="lead">一个「拼装工」：把许多插件各自贡献的提示词片段（prompt section）按 order 拼成 system 文本，再和工具 schema 一起，组装进一次模型请求。</p>
+
+<div class="tagline"><b>一句话：</b>模型看到的系统提示词不是写死的一大段，而是由一堆插件各交一小段、按顺序拼出来的；拼接过程可被拦截改写。</div>
+
+<h2 id="why">解决什么问题</h2>
+<p>一次模型请求里，除了对话历史，还有两块「背景」：系统提示词和工具说明。这两块不该由某个插件独占——「人设」来自一个插件、「工作区说明」来自另一个、「能用哪些工具」来自工具注册表。所以需要一层把零散贡献按序拼起来，并允许插件在拼接时插手。</p>
+
+<h2 id="layers">由粗到细</h2>
+<div class="layers">
+  <div class="layer"><div class="layer-title">它是个拼装工<span class="coarse">第 0 层</span></div>
+    <p>各插件交上「提示词小片段」和「工具说明」，它按序拼成最终给模型看的东西。</p></div>
+  <div class="layer"><div class="layer-title">片段有顺序（order）<span class="coarse">第 1 层</span></div>
+    <p>每段有 <code>order</code>，升序拼接。惯例：<code>-100</code> 是 harness 身份，<code>0</code> 是部署人设，工具指导用 <code>100–199</code>。</p></div>
+  <div class="layer"><div class="layer-title">片段可以「动态」或「完整」<span class="coarse">第 2 层</span></div>
+    <p>片段文本可以是静态的，也可以是每次组装时求值的函数；还能引用 <code>{{variable}}</code>，稍后插值。标记 <code>complete</code> 的段会成为「唯一的 prompt 段」。</p></div>
+  <div class="layer"><div class="layer-title">拼接是可插手的<span class="coarse">第 3 层</span></div>
+    <p>组装走 <code>system-prompt/assemble</code> 瀑布：插件可看、可改写、可整体替换。</p></div>
+  <div class="layer"><div class="layer-title">每个 agent 可以有自己的版本<span class="coarse">第 4 层</span></div>
+    <p>「人设（persona）」就是一个 <b>scoped 段</b>：某 agent 注册自己的 persona，就遮蔽同名全局段，只对它生效。</p></div>
+  <div class="layer"><div class="layer-title">结果要入账<span class="coarse">第 5 层</span></div>
+    <p>渲染好的 system 文本和工具 schema 记进 <code>request/header</code>（session 事件），所以每次请求都能从日志重建。</p></div>
+</div>
+
+<h2 id="section">一个 prompt 片段长什么样</h2>
+<pre><code>interface PromptSection {
+  name: string                       // 唯一名，重复注册报错
+  order: number                      // 升序拼接
+  text: string | (ctx) =&gt; string      // 静态或每次求值；可含 {{variable}}
+  complete?: boolean                 // true = 成为唯一 prompt 段
+}</code></pre>
+<table>
+<thead><tr><th>order 惯例</th><th>内容</th></tr></thead>
+<tbody>
+<tr><td><code>-100</code></td><td>harness 身份</td></tr>
+<tr><td><code>0</code></td><td>部署人设（persona）</td></tr>
+<tr><td><code>100–199</code></td><td>工具指导</td></tr>
+<tr><td>其它负 order</td><td>在人设之前渲染</td></tr>
+</tbody>
+</table>
+
+<h2 id="diagram">架构图：从零散贡献到一次请求</h2>
+<figure class="figure">
+<pre class="mermaid">
+flowchart LR
+  subgraph CONTRIB["各插件的贡献"]
+    P1["人设 persona&lt;br/&gt;（scoped 段，可遮蔽全局）"]
+    P2["工作区说明 / 时间上下文等"]
+    P3["工具注册表&lt;br/&gt;每个可见工具的 JSON schema"]
+  end
+  P1 --> A["system-prompt/assemble 瀑布&lt;br/&gt;按 order 拼接 · 可拦截改写"]
+  P2 --> A
+  A --> SYS["渲染后的 system 文本"]
+  P3 --> SCH["工具 schema 集合"]
+  SYS --> HDR["request/header（入账）"]
+  SCH --> HDR
+  HDR --> REQ["一次模型请求：system + tools + 历史"]
+</pre>
+<figcaption>图 · 组装：多来源 prompt 段拼成 system 文本，工具 schema 单独收集，最终和「由 session 派生的历史」一起组成请求，并记进 request/header。</figcaption>
+</figure>
+
+<h2 id="terms">关键术语</h2>
+<dl>
+  <div class="term"><dt>PromptSection</dt><dd>一段提示词（name/order/text/complete），是组装的最小单元。</dd></div>
+  <div class="term"><dt>PromptContext</dt><dd>动态上下文（name/order/text），与 PromptSection 对应，组装后解析并排序。</dd></div>
+  <div class="term"><dt>AssembleContext</dt><dd>一次组装的作用域与信号：<code>scope</code> 决定哪些 provider 和监听器参与，<code>signal</code> 是可选的取消信号。</dd></div>
+  <div class="term"><dt>ToolSchema</dt><dd>发给模型的工具 JSON schema（<code>name</code>/<code>description</code>/<code>parameters</code>）；定义在 llm 包，因为它是请求的一部分。</dd></div>
+  <div class="term"><dt>complete</dt><dd>标记为 complete 的段成为唯一 prompt 段（协作瀑布仍跑以解析工具/上下文/变量，然后恢复此段）。多个 complete 段会让组装失败。</dd></div>
+  <div class="term"><dt>shadowing</dt><dd>scoped 段替换同名全局段，只对该作用域生效——per-agent 人设的机制。</dd></div>
+</dl>
+
+<h2 id="relations">和谁协作</h2>
+<div class="relations">
+  <a href="session.html">session：提供对话历史；request/header 记录渲染结果</a>
+  <a href="tools.html">tools：工具 schema 来自它的可见工具集</a>
+  <a href="llm.html">llm：组装的 system + schema 进 GenerateOptions</a>
+  <a href="agent.html">agent：persona 的「作用域」由 agent 决定</a>
+</div>
+
+<div class="prevnext">
+  <a href="session.html"><span class="dir">上一篇</span><span class="t">← ① 会话日志 session</span></a>
+  <a href="llm.html"><span class="dir">下一篇 · 把请求发出去</span><span class="t">③ LLM 适配 llm →</span></a>
+</div>
+</article>
+<footer>DeepSeek Harness 讲解站 · 独立于仓库 docs/ · 图由 Mermaid 本地渲染</footer>
+</main>
+<script src="../assets/nav.js"></script>
+<script src="../assets/mermaid.min.js"></script>
+<script>mermaid.initialize({ startOnLoad: true, theme: 'default', securityLevel: 'strict' });</script>
+</body>
+</html>

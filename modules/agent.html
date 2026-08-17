@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent 接口与作用域 — DeepSeek Harness 逐模块详解</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-page="agent" data-base="../">
+<aside id="sidebar"></aside>
+<main>
+<article>
+<div class="breadcrumb"><a href="../index.html">首页</a> / Agent 接口与作用域</div>
+<h1>⑤ Agent 接口与作用域 <code>agent</code></h1>
+<p class="lead">「一个活着的 agent」的对外把手：插件通过它发消息、取消、读状态，并往「只属于它」的作用域里注册东西；它也是「作用域」的载体。</p>
+
+<div class="tagline"><b>一句话：</b>agent 是「一个 agent 实例」的把手，也是「作用域」的载体——每个 agent 都有自己的一套工具、提示词、监听器，互不串门。</div>
+
+<h2 id="why">解决什么问题</h2>
+<p>系统里同时跑多个 agent 时，要回答两个问题：<b>谁在操作这个 agent？</b>（需要一个统一句柄）和 <b>哪些东西只属于它？</b>（需要作用域隔离）。前者由 <code>Agent</code> 接口 + 存活注册表解决，后者由作用域解决。</p>
+
+<h2 id="layers">由粗到细</h2>
+<div class="layers">
+  <div class="layer"><div class="layer-title">它是「一个 agent」的把手<span class="coarse">第 0 层</span></div>
+    <p>拿到它，就能发消息、取消、读状态、往作用域注册。</p></div>
+  <div class="layer"><div class="layer-title">怎么拿<span class="coarse">第 1 层</span></div>
+    <p><code>create()</code> 建新、<code>resume()</code> 载入已存，都返回 <code>AgentHandle</code>；<code>get(id)</code> 返回裸 <code>Agent</code>。</p></div>
+  <div class="layer"><div class="layer-title">状态只有两种<span class="coarse">第 2 层</span></div>
+    <p><code>idle</code>（无驱动活动）或 <code>running</code>（从唤醒输入开始，直到 drain 完）。「销毁」不是第三种状态——它把 agent 从注册表移除。</p></div>
+  <div class="layer"><div class="layer-title">作用域：每 agent 一套注册<span class="coarse">第 3 层</span></div>
+    <p><code>agent.ctx</code> 注册的东西，既 scope-visible 又 scope-lifetime（销毁时撤销）。</p></div>
+  <div class="layer"><div class="layer-title">遮蔽与过滤<span class="coarse">第 4 层</span></div>
+    <p>scoped 工具/段<b>遮蔽</b>同名全局；<code>restrict</code> 按交集过滤全局工具集。</p></div>
+  <div class="layer"><div class="layer-title">所有权与 setup<span class="coarse">第 5 层</span></div>
+    <p>持有 <code>dispose()</code> 才能销毁；<code>setup</code> 回调在「scope 与 agent 已存在、但还没发布」的窗口里组合作用域世界。</p></div>
+</div>
+
+<h2 id="methods">Agent 接口的方法</h2>
+<table>
+<thead><tr><th>方法</th><th>做什么</th><th>关键语义</th></tr></thead>
+<tbody>
+<tr><td><code>followup(msg)</code></td><td>排队一个普通回合并唤醒</td><td>不返回句柄；<code>MessageId</code> 标识 inbox 的插入/认领/丢弃，不是后续输出</td></tr>
+<tr><td><code>steer(msg)</code></td><td>为最近的 step 提交 steering</td><td>idle 时开回合；running 时在下一步边界消费</td></tr>
+<tr><td><code>inject(msg)</code></td><td>为下一次 pre-step 排队上下文，<b>不唤醒</b></td><td>可能错过「pre-step 已 claim 它那批」的请求；idle 时留在 inbox 等唤醒</td></tr>
+<tr><td><code>send(msg, target, wakeup)</code></td><td>统一入口，暴露目标与唤醒路由</td><td>取消后提交的唤醒会排队到下一回合，等活动收敛到 idle 才跑</td></tr>
+<tr><td><code>cancel(cause, opts)</code></td><td>清空排队/steering + 中止当前回合</td><td>首个 cause 生效；<code>keepInbox</code> 保留 pending；无活动时是 no-op</td></tr>
+<tr><td><code>whenIdle()</code></td><td>等整个 agent 达到静止</td><td>观察「整个 agent」，不识别某条消息的落点</td></tr>
+<tr><td><code>runMaintenance(task)</code></td><td>idle 阶段跑一个非回合维护任务</td><td>同步抢到 idle 相位；后续唤醒输入留在 inbox 直到任务 settle</td></tr>
+<tr><td><code>ctx</code></td><td>作用域 context</td><td>注册进去的东西 scope-visible + scope-lifetime；销毁后拒绝再注册</td></tr>
+</tbody>
+</table>
+
+<h2 id="diagram">架构图：句柄与所有权</h2>
+<figure class="figure">
+<pre class="mermaid">
+flowchart LR
+  CONSUMER["消费者：UI / hooks / 编排器"]
+  REG["ctx.agents：create / resume / get"]
+  CONSUMER -->|"create · resume 拿句柄"| REG
+  REG --> HANDLE["AgentHandle = agent + dispose()"]
+  HANDLE --> A["Agent：id · session · inbox · status · ctx"]
+  LOOPF["agent-loop 注册 factory"] -->|"实现 Agent 契约"| REG
+  CFG["配置创建的 agent"] -.->|"归 loop fiber 所有，无需句柄"| REG
+</pre>
+<figcaption>图 · 消费者通过注册表创建/载入 agent；<code>dispose()</code> 是种能力，只有持有者能销毁。</figcaption>
+</figure>
+
+<h2 id="scope">架构图：作用域、遮蔽与过滤</h2>
+<figure class="figure">
+<pre class="mermaid">
+flowchart TD
+  GLOBAL["全局注册（每个 agent 都可见）"]
+  A1["agent A 的 ctx（scope）"] -->|"scoped 注册"| S1["A 专属的工具 / 段 / 监听器"]
+  A2["agent B 的 ctx（scope）"] -->|"scoped 注册"| S2["B 专属的工具 / 段 / 监听器"]
+  S1 -.->|"shadow：遮蔽同名全局，只对 A"| GLOBAL
+  S2 -.->|"shadow：遮蔽同名全局，只对 B"| GLOBAL
+  GLOBAL -->|"restrict 过滤（交集）"| VIEW["某 agent 看到的工具集"]
+  S1 --> VIEW
+  S2 --> VIEW
+</pre>
+<figcaption>图 · 作用域扁平、不向下继承；<code>restrict</code> 过滤的是全局集，scoped 注册在过滤之后合并。</figcaption>
+</figure>
+
+<h2 id="terms">关键术语</h2>
+<dl>
+  <div class="term"><dt>AgentHandle</dt><dd>agent + <code>dispose()</code>。销毁是能力：只有持有者能拆掉它；provider 卸载也会停掉并 drain 它造出的每个句柄。</dd></div>
+  <div class="term"><dt>AgentStatus</dt><dd><code>idle</code> / <code>running</code>。running 描述「驱动宽 drain 区间」，可能跨多个连续回合，不证明某个回合还开着。</dd></div>
+  <div class="term"><dt>scope key</dt><dd>作用域的身份，按对象身份比较；惯例上「活着的 agent 是它自己 scope 的 key」。</dd></div>
+  <div class="term"><dt>agent.ctx</dt><dd>作用域 context：注册即 scope-visible 且 scope-lifetime；它上面的监听器参与该作用域的过滤派发。</dd></div>
+  <div class="term"><dt>scoped dispatch</dt><dd>关于某 agent 活动的事件，用该 agent 的 carrier 派发；关于注册表本身的事件（如「工具被加了」）保持不过滤。</dd></div>
+  <div class="term"><dt>setup window</dt><dd>创建槽：<code>CreateAgentOptions.setup</code> 在 scope 与 agent 已存在、但还没发布前组合作用域世界；它只注册，不驱动 agent。</dd></div>
+  <div class="term"><dt>lineage</dt><dd>父子关系作为数据（<code>parentSession</code>、<code>delegationDepth</code>、<code>subagentDepth</code>），<b>从不影响可见性</b>。</dd></div>
+</dl>
+
+<h2 id="relations">和谁协作</h2>
+<div class="relations">
+  <a href="agent-loop.html">agent-loop：实现 Agent 契约、驱动它</a>
+  <a href="tools.html">tools：作用域决定谁看到哪些工具</a>
+  <a href="system-prompt.html">system-prompt：persona 是 scoped 段</a>
+  <a href="session.html">session：agent.session 是它的唯一记忆</a>
+</div>
+
+<div class="prevnext">
+  <a href="tools.html"><span class="dir">上一篇</span><span class="t">← ④ 工具 tools</span></a>
+  <a href="agent-loop.html"><span class="dir">下一篇 · 把一切串起来</span><span class="t">⑥ 主循环 agent-loop →</span></a>
+</div>
+</article>
+<footer>DeepSeek Harness 讲解站 · 独立于仓库 docs/ · 图由 Mermaid 本地渲染</footer>
+</main>
+<script src="../assets/nav.js"></script>
+<script src="../assets/mermaid.min.js"></script>
+<script>mermaid.initialize({ startOnLoad: true, theme: 'default', securityLevel: 'strict' });</script>
+</body>
+</html>

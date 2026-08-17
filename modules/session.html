@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>会话日志 session — DeepSeek Harness 逐模块详解</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-page="session" data-base="../">
+<aside id="sidebar"></aside>
+<main>
+<article>
+<div class="breadcrumb"><a href="../index.html">首页</a> / 会话日志 session</div>
+<h1>① 会话日志 <code>session</code></h1>
+<p class="lead">整个 agent 的「唯一记忆」：一条只往后写、永不修改的类型化事件日志。模型看到的对话历史是每次从它「重新推导」出来的，而不是另存的一份副本。</p>
+
+<div class="tagline"><b>一句话：</b>session 是一本只追加、深冻结、从不变更的流水账；历史、回放、审计、断点续跑，全都从这同一本账重新推导，因此永远不会互相漂移。</div>
+
+<h2 id="why">解决什么问题</h2>
+<p>一份 agent 的记忆要同时喂给模型、喂给 UI、供回放、供分叉、供审计。如果各存一份，迟早对不上。harness 用<b>事件溯源（event sourcing）</b>解决：只保留「发生了什么」的原始日志，其余全是<b>派生视图</b>。</p>
+<ul>
+  <li><b>给模型看</b>——<code>deriveMessages()</code> 从日志投影出历史消息；</li>
+  <li><b>给 UI 看</b>——从日志投影对话记录；</li>
+  <li><b>回放</b>——崩溃后原样重演（原始 <code>assistant/chunk</code> 都留档）；</li>
+  <li><b>分叉 / 续跑</b>——从某个边界复制一份，或接着跑。</li>
+</ul>
+
+<h2 id="layers">由粗到细</h2>
+<div class="layers">
+  <div class="layer"><div class="layer-title">它是一本流水账<span class="coarse">第 0 层</span></div>
+    <p>只往后写，从不涂改、从不删除。写进去就定格。</p></div>
+  <div class="layer"><div class="layer-title">每行是一条「类型化事件」<span class="coarse">第 1 层</span></div>
+    <p>一条 <code>SessionEvent</code> = <code>type</code>（哪种事）+ <code>seq</code>（序号 = log 长度，连续）+ <code>time</code>（时间戳）+ <code>data</code>（内容）。写进去后<b>深冻结</b>，代码再想改也改不动。</p></div>
+  <div class="layer"><div class="layer-title">事件分三类<span class="coarse">第 2 层</span></div>
+    <p>① <b>边界标记</b>（turn/start、step/end…）；② <b>消息面 surface</b>（三种会产出模型消息的事件）；③ <b>日志专用</b>（原始 chunk、请求头、todo…）。只有②参与派生历史。</p></div>
+  <div class="layer"><div class="layer-title">历史是「投影」出来的<span class="coarse">第 3 层</span></div>
+    <p><code>deriveMessages()</code> 把日志投影成 <code>Message[]</code>。它有精确规则（见下文），不是「把所有事件串起来」。</p></div>
+  <div class="layer"><div class="layer-title">「改变」过去 = 遮蔽，不是删除<span class="coarse">第 4 层</span></div>
+    <p>压缩历史不是删旧行，而是追加一行 <code>surfaceOp: replace</code> 去遮蔽一段。日志仍完整，只是派生历史「看不见」被遮蔽的部分。</p></div>
+  <div class="layer"><div class="layer-title">两条铁律<span class="coarse">第 5 层</span></div>
+    <p><b>模型可见 ⟺ 已入账</b>：凡到模型请求的东西都能从日志重建。<b>未知事件默认拒绝重建</b>：读到不认识的事件类型宁可报错，也不静默丢数据（除非它标了 <code>ignorable: true</code>）。</p></div>
+</div>
+
+<h2 id="events">事件目录（13 种核心事件）</h2>
+<p>这是 <code>SessionEventMap</code> 的核心成员。它是<b>可合并扩展（merge-extensible）</b>的：插件可以声明自己的事件类型，但只有「消息面」三类才产出模型历史。</p>
+<table>
+<thead><tr><th>事件</th><th>数据</th><th>类别</th><th>作用</th></tr></thead>
+<tbody>
+<tr><td><code>turn/start</code></td><td><code>turn</code></td><td>边界</td><td>开一个回合（在认领输入之前）</td></tr>
+<tr><td><code>turn/end</code></td><td><code>turn, reason</code></td><td>边界</td><td>关回合，带结束原因</td></tr>
+<tr><td><code>step/start</code></td><td><code>turn, step</code></td><td>边界</td><td>开一步（一次模型调用 + 工具执行）</td></tr>
+<tr><td><code>step/end</code></td><td><code>turn, step</code></td><td>边界</td><td>关一步</td></tr>
+<tr><td><code>user/message</code></td><td><code>UserMessage</code></td><td><b>消息面</b></td><td>用户消息（含注入上下文）</td></tr>
+<tr><td><code>assistant/chunk</code></td><td><code>turn, step, chunk</code></td><td>日志专用</td><td>原始流 chunk，token 级回放保真</td></tr>
+<tr><td><code>assistant/message</code></td><td><code>turn, step, message, usage?</code></td><td><b>消息面</b></td><td>组装后的助手消息（派生历史用它）</td></tr>
+<tr><td><code>tool/call</code></td><td><code>turn, step, callId, name, arguments</code></td><td>日志专用</td><td>模型要调工具（参数原文，不解析）</td></tr>
+<tr><td><code>tool/result</code></td><td><code>turn, step, message, error?, meta?</code></td><td><b>消息面</b></td><td>工具执行的模型可见结果</td></tr>
+<tr><td><code>todo/write</code></td><td><code>todos</code></td><td>日志专用</td><td>待办清单整表快照，last-write-wins</td></tr>
+<tr><td><code>request/header</code></td><td><code>header, reason</code></td><td>日志专用</td><td>请求信封（配置 + 渲染的 system + 工具 schema）</td></tr>
+<tr><td><code>request/context</code></td><td><code>RequestContext</code></td><td>日志专用</td><td>路由容量（上下文窗口）元数据</td></tr>
+<tr><td><code>session/end-seed</code></td><td>空</td><td>日志专用</td><td>标记「种子历史结束、本次进程写入开始」</td></tr>
+</tbody>
+</table>
+<div class="callout"><b>为什么 chunk 和 message 都留？</b><code>assistant/chunk</code> 是原始增量（回放、UI 的 token 级保真），<code>assistant/message</code> 是组装结果（派生历史用它）。两者都入账，但派生历史只认组装结果——空内容的 <code>assistant/message</code> 会被跳过（max-tokens 截断时仍记一条来保留 usage，但不进转录）。</div>
+
+<h2 id="surface">消息面 surface：派生历史的唯一来源</h2>
+<p>只有三种事件会产出模型消息，统称 <b>surface 事件</b>。每个 surface 事件必须声明它「怎么进入有序面」——即 <code>SurfaceOp</code>：</p>
+<ul>
+  <li><code>'append'</code>——正常追加到末尾；</li>
+  <li><code>{ op: 'replace', start, end }</code>——用本节点<b>遮蔽</b>从 start 到 end 的一段（compaction 用它做「压缩」）。</li>
+</ul>
+<figure class="figure">
+<pre class="mermaid">
+flowchart TD
+  LOG["完整日志（只追加，从不删）"]
+  LOG --> SURF["有序消息面 surface：仅三种事件"]
+  SURF --> HIST["deriveMessages() → 模型历史"]
+  A["user/message"] --> SURF
+  B["assistant/message"] --> SURF
+  C["tool/result"] --> SURF
+  COMPACT["compaction 压缩"] -->|"追加 replace 节点遮蔽 [start,end]"| SURF
+  NOTE["turn/* · step/* · assistant/chunk · todo/write · request/header …"] -.->|"不进入 surface"| HIST
+</pre>
+<figcaption>图 · surface 是日志上的一层「有序投影」；「压缩」是往 surface 追加一个 replace 节点去遮蔽旧区间，日志本身不动。</figcaption>
+</figure>
+
+<h2 id="derive">派生规则：哪些事件变成哪些消息</h2>
+<figure class="figure">
+<pre class="mermaid">
+flowchart LR
+  subgraph IN["日志事件"]
+    U["user/message"]
+    AM["assistant/message"]
+    AC["assistant/chunk"]
+    TR["tool/result"]
+    INJ["user/message（注入上下文）"]
+    S["turn/step 边界 · llm/retry"]
+  end
+  U -->|"原样 content"| H1["user 消息"]
+  AM -->|"带 provider/model；空内容跳过"| H2["assistant 消息"]
+  AC -.->|"跳过：组装结果才是权威"| SKIP["不入历史"]
+  TR -->|"包装成 tool-result 块"| H3["user 消息"]
+  INJ -->|"原样，按时间位置"| H4["user 消息"]
+  S -.->|"不投影"| SKIP
+  H1 & H2 & H3 & H4 --> HIST["Message[]（缓存 + 深冻结）"]
+</pre>
+<figcaption>图 · <code>deriveMessages()</code> 的投影规则：每条 surface 事件如何变成一条模型消息，哪些被明确跳过。</figcaption>
+</figure>
+
+<h2 id="append">写日志时发生了什么（时序）</h2>
+<figure class="figure">
+<pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant W as 写入方（loop / tools）
+  participant S as session 日志
+  participant O as 观察者（UI / 遥测 / 持久化）
+  W->>S: append(type, data, surfaceIntent)
+  S->>S: 校验 data 是 JSON 可序列化 · 分配 seq/time · 深冻结
+  S->>O: 同步广播 session/event（不阻塞 I/O）
+  O-->>O: 各自异步处理（含落盘）
+  S-->>W: 返回已入账的事件快照
+</pre>
+<figcaption>时序 · append 是同步提交：一旦入账即「已提交」；观察者失败被隔离，不影响返回值和其它观察者；持久化异步缓冲，热路径不等磁盘。</figcaption>
+</figure>
+
+<h2 id="end">一个回合为什么结束：TurnEndReason</h2>
+<table>
+<thead><tr><th>原因</th><th>含义</th></tr></thead>
+<tbody>
+<tr><td><code>completed</code></td><td>干净完成</td></tr>
+<tr><td><code>aborted</code></td><td>被取消请求打断</td></tr>
+<tr><td><code>blocked</code></td><td>被策略阻断</td></tr>
+<tr><td><code>error</code></td><td>失败（结构化 <code>LlmFailure</code>）</td></tr>
+<tr><td><code>max-tokens</code></td><td>某步触到输出 token 上限（即使插件让回合继续，也记 max-tokens 而非 completed——「被截断」的事实赢过后续续跑）</td></tr>
+<tr><td><code>interrupted</code></td><td>崩溃恢复合成的标记（loop 自己从不发这个）</td></tr>
+</tbody>
+</table>
+
+<h2 id="terms">关键术语</h2>
+<dl>
+  <div class="term"><dt>SessionEvent</dt><dd>一条日志记录，按 <code>type</code> 判别联合：<code>switch (event.type)</code> 即可安全收窄 <code>data</code>。<code>seq</code> 单调且连续（= log.length）。</dd></div>
+  <div class="term"><dt>深冻结</dt><dd>事件及其嵌套数据在入账时深冻结，任何 cast 或普通 JS 都无法改写已提交历史。</dd></div>
+  <div class="term"><dt>SurfaceEventType</dt><dd>仅三种：<code>user/message</code>、<code>assistant/message</code>、<code>tool/result</code>。它们才携带 <code>surfaceOp</code> 与 <code>sourceEventSeqs</code>。</dd></div>
+  <div class="term"><dt>sourceEventSeqs</dt><dd>本事件「引用了哪些更早事件」的序号列表——例如一条 <code>assistant/message</code> 由哪些 <code>assistant/chunk</code> 组装而成。</dd></div>
+  <div class="term"><dt>ignorable</dt><dd>默认必读：遇到未知事件类型拒绝重建；只有标 <code>ignorable: true</code> 的纯信息事件可被安全跳过。</dd></div>
+  <div class="term"><dt>firstLiveSeq / end-seed</dt><dd>本次进程的第一次写入边界；<code>session/end-seed</code> 是它在磁盘上的投影，用于区分「继承的种子历史」和「本次活写」。</dd></div>
+  <div class="term"><dt>fork</dt><dd><code>ctx.sessions.fork(source, boundary?, childSessionId?)</code> 在边界处深拷贝种子事件，生成活子会话；拒绝落在「开放回合内部」的边界。</dd></div>
+  <div class="term"><dt>model-visible ⟺ logged</dt><dd>核心不变式：凡到模型请求的，必须能从日志重建；新增模型可见输入 → 必须新增事件类型。</dd></div>
+</dl>
+
+<h2 id="relations">和谁协作</h2>
+<div class="relations">
+  <a href="agent-loop.html">agent-loop：写 turn/step/message，读派生历史</a>
+  <a href="llm.html">llm：assistant 消息与 usage 从这里入账</a>
+  <a href="tools.html">tools：tool/call 与 tool/result 入账</a>
+  <a href="system-prompt.html">system-prompt：request/header 记录渲染的 system</a>
+</div>
+
+<div class="prevnext">
+  <a href="../index.html"><span class="dir">上一篇</span><span class="t">← 首页 · 总体架构</span></a>
+  <a href="system-prompt.html"><span class="dir">下一篇 · 从记忆到一次请求</span><span class="t">② 系统提示词 system-prompt →</span></a>
+</div>
+</article>
+<footer>DeepSeek Harness 讲解站 · 独立于仓库 docs/ · 图由 Mermaid 本地渲染</footer>
+</main>
+<script src="../assets/nav.js"></script>
+<script src="../assets/mermaid.min.js"></script>
+<script>mermaid.initialize({ startOnLoad: true, theme: 'default', securityLevel: 'strict' });</script>
+</body>
+</html>

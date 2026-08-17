@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>会话持久化 persistence — DeepSeek Harness 逐模块详解</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body data-page="persistence" data-base="../">
+<aside id="sidebar"></aside>
+<main>
+<article>
+<div class="breadcrumb"><a href="../index.html">首页</a> / 记忆链 / 持久化 persistence</div>
+<h1>⑦ 会话持久化 <code>persistence</code></h1>
+<p class="lead">把内存里的 session 日志落到硬盘——「持久化接缝（durability seam）」。两个可互换后端（JSONL / SQLite）实现同一契约，带批处理 flush 与崩溃恢复。</p>
+
+<div class="tagline"><b>一句话：</b>session 是内存里的唯一事实来源，persistence 负责把它「存住」——热路径不等磁盘，崩溃不丢数据、也不截断数据。</div>
+
+<h2 id="why">解决什么问题</h2>
+<p>内存里的 <code>Session</code> 一重启就没了。要「记住」就得落盘，但落盘有三个难点：</p>
+<ul>
+  <li><b>不能拖慢循环</b>——模型在等，落盘不能阻塞热路径；</li>
+  <li><b>崩溃后要能恢复</b>——一个长任务里单个 turn 可能巨大（很多步、很大工具输出），不能因为崩在 turn 中间就把已入账的事件截掉；</li>
+  <li><b>格式会演进</b>——版本不符要能明确拒绝，而不是猜着读。</li>
+</ul>
+
+<h2 id="layers">由粗到细</h2>
+<div class="layers">
+  <div class="layer"><div class="layer-title">它把内存日志存到盘上<span class="coarse">第 0 层</span></div>
+    <p>否则重启就失忆。</p></div>
+  <div class="layer"><div class="layer-title">它是「接缝」，两个后端<span class="coarse">第 1 层</span></div>
+    <p>抽象服务 <code>SessionPersistence</code>（locate/create/append/load/inspect…）+ 两个可互换后端。复用 <code>SessionEvent</code>，<b>没有第二种持久化事件类型</b>。</p></div>
+  <div class="layer"><div class="layer-title">写是异步批处理的<span class="coarse">第 2 层</span></div>
+    <p>事件同步通知、异步拷贝、固定窗口批量落盘；<code>session/flush</code> 强制 drain。</p></div>
+  <div class="layer"><div class="layer-title">崩溃不截断，补一个「中断」标记<span class="coarse">第 3 层</span></div>
+    <p>重载到崩在 turn 中间（有 <code>turn/start</code> 无 <code>turn/end</code>）不截断，而是补一个合成的 <code>turn/end { reason: 'interrupted' }</code> 让执行配对平衡。</p></div>
+  <div class="layer"><div class="layer-title">元数据与事件分开<span class="coarse">第 4 层</span></div>
+    <p>格式版本、cwd、血统、seed 边界是「存储关注点」，放 <code>SessionHeader</code>，不进事件日志、不进派生历史。</p></div>
+  <div class="layer"><div class="layer-title">版本不符就拒绝<span class="coarse">第 5 层</span></div>
+    <p>读不懂就拒绝（<code>SessionFormatUnsupportedError</code>），明确「更新 harness 打开它」或「无升级路径」，绝不猜。</p></div>
+</div>
+
+<h2 id="flush">写路径：批处理与 flush 检查点</h2>
+<ul>
+  <li><code>session/event</code> 是<b>同步通知</b>：持久化插件把事件拷进 per-session controller，<b>不阻塞</b>生产者。</li>
+  <li>第一个 pending 事件开启一个<b>固定批处理窗口</b>；后续事件加入但不重置截止时间。到期就开始一批；写入期间到达的事件领自己的截止时间、形成下一批。</li>
+  <li><code>session/flush</code> 取消等待、drain 到静止——loop 在认领下一个普通回合前，用它作为「排序 + 错误观察」的检查点。</li>
+  <li>被拒绝的后台写<b>保留事件、暂停自动重试</b>；新事件开新窗口，显式 flush 立即重试，失败通过 <code>agent/error</code> 和 logger 报告。</li>
+</ul>
+
+<figure class="figure">
+<pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant W as 写入方（loop / tools）
+  participant S as session 日志
+  participant P as 持久化插件
+  participant D as 后端（磁盘）
+  W->>S: append(event)
+  S-->>P: session/event（同步通知）
+  P->>P: 拷贝事件，开启批处理窗口（不阻塞 W）
+  Note over P: 固定窗口内，后续事件加入不重置截止
+  P->>D: 到期 → 落一批（原子写）
+  W->>S: flush（认领下一步前的检查点）
+  S->>P: 取消等待，drain 到静止
+  P-->>W: 落盘完成（或报错）
+</pre>
+<figcaption>时序 · 热路径只做「拷贝 + 排队」，磁盘写在后台批处理；flush 是显式的「都写完了吗」检查点。</figcaption>
+</figure>
+
+<h2 id="crash">崩溃恢复：interrupted，而非截断</h2>
+<figure class="figure">
+<pre class="mermaid">
+flowchart TD
+  RELOAD["重载日志：发现 turn/start 没有配对 turn/end"] --> DECIDE{"崩在回合中间？"}
+  DECIDE -->|"是"| SYNTH["合成 turn/end { reason: interrupted }"]
+  DECIDE -->|"否（live id 仍开）"| REJECT["活会话的开放 turn 拒绝合成边界"]
+  SYNTH --> BAL["执行配对重新平衡，前后事件都不动"]
+  BAL --> NOTE["interrupted 是 loop 从不发的唯一原因"]
+</pre>
+<figcaption>图 · 崩溃恢复「补」不「删」：只对冷会话生效；活会话 <code>load(id)</code> 会等到权威内存快照持久化、且配对平衡才返回。</figcaption>
+</figure>
+
+<h2 id="header">元数据：SessionHeader（与日志分开）</h2>
+<table>
+<thead><tr><th>字段</th><th>含义</th></tr></thead>
+<tbody>
+<tr><td><code>version</code></td><td>磁盘格式版本（由 <code>SESSION_FORMAT_VERSION</code> 盖章；后端拒绝任何其它版本）</td></tr>
+<tr><td><code>id</code> / <code>createdAt</code></td><td>会话 id / 创建时间</td></tr>
+<tr><td><code>cwd</code></td><td>创建时的绝对工作目录</td></tr>
+<tr><td><code>parentSession</code> / <code>seedLength</code></td><td>fork 血统 / 继承的种子事件数（区分父历史与子工作）</td></tr>
+<tr><td><code>delegationDepth</code></td><td>委托深度（子代理 = 父 + 1），持久化让递归预算能跨重启</td></tr>
+<tr><td><code>agentPreset</code></td><td>组合此会话的 agent preset id（决定工具与提示词，必须随会话持久化）</td></tr>
+</tbody>
+</table>
+
+<h2 id="backends">两个后端</h2>
+<table>
+<thead><tr><th>后端</th><th>做法</th><th>特点</th></tr></thead>
+<tbody>
+<tr><td><code>jsonl</code></td><td>每会话一个追加型逻辑 JSONL，默认存成「校验和 + Zstandard 帧」</td><td>崩溃安全原子写、中断回合恢复、read/replay 路径</td></tr>
+<tr><td><code>sqlite</code></td><td><code>node:sqlite</code>，一个事件一行</td><td>字段 <code>(session_id, seq, type, time, data, source_event_seqs, surface_op)</code> 1:1 映射事件，无平行 schema</td></tr>
+</tbody>
+</table>
+
+<h2 id="terms">关键术语</h2>
+<dl>
+  <div class="term"><dt>SessionPersistence</dt><dd>抽象服务（<code>ctx.sessionPersistence</code>）：locate / create / append / prepare / load / inspect / readFrom / list，全走 <code>SessionEvent</code>。</dd></div>
+  <div class="term"><dt>flush</dt><dd>取消批处理等待、drain 到静止的显式检查点。</dd></div>
+  <div class="term"><dt>interrupted</dt><dd>崩溃恢复合成的回合结束原因；loop 从不发。</dd></div>
+  <div class="term"><dt>SessionFormatUnsupportedError</dt><dd>「读不懂」而非「损坏」：版本超前/落后、未知必读事件类型（除非 <code>ignorable</code>）。</dd></div>
+  <div class="term"><dt>revision</dt><dd>后端拥有的不透明令牌，标识「一个源 + 一个修订」，追加或修复时事务性变化；调用方只做相等比较。</dd></div>
+  <div class="term"><dt>SessionLocation</dt><dd><code>locate()</code> 返回的 per-session 产物路径——是位置提示，不是授权令牌。</dd></div>
+</dl>
+
+<h2 id="relations">和谁协作</h2>
+<div class="relations">
+  <a href="session.html">session：被持久化的对象（SessionEvent 日志）</a>
+  <a href="compaction.html">compaction：压缩摘要也走这套持久化</a>
+  <a href="session-query.html">session-query：live-preferred 语料来自「活会话 + 持久化后端」</a>
+</div>
+
+<div class="prevnext">
+  <a href="session.html"><span class="dir">上一篇 · 记忆链入口</span><span class="t">← ① 会话日志 session</span></a>
+  <a href="compaction.html"><span class="dir">下一篇 · 太长了的记忆</span><span class="t">⑧ 压缩 compaction →</span></a>
+</div>
+</article>
+<footer>DeepSeek Harness 讲解站 · 独立于仓库 docs/ · 图由 Mermaid 本地渲染</footer>
+</main>
+<script src="../assets/nav.js"></script>
+<script src="../assets/mermaid.min.js"></script>
+<script>mermaid.initialize({ startOnLoad: true, theme: 'default', securityLevel: 'strict' });</script>
+</body>
+</html>
