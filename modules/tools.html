@@ -22,15 +22,15 @@
 
 <h2 id="layers">由粗到细</h2>
 <div class="layers">
-  <div class="layer"><div class="layer-title">它有两半<span class="coarse">第 0 层</span></div>
+  <div class="layer" data-detail="layer-0"><div class="layer-title">它有两半<span class="coarse">第 0 层</span></div>
     <p>注册表（有哪些工具）+ 执行管线（一次调用怎么跑）。</p></div>
-  <div class="layer"><div class="layer-title">执行是一串关卡<span class="coarse">第 1 层</span></div>
+  <div class="layer" data-detail="layer-1"><div class="layer-title">执行是一串关卡<span class="coarse">第 1 层</span></div>
     <p>pre → 守卫 → execute → post → finalize → result。每关都是拦截点。</p></div>
-  <div class="layer"><div class="layer-title">三关是瀑布，守卫是单向的<span class="coarse">第 2 层</span></div>
+  <div class="layer" data-detail="layer-2"><div class="layer-title">三关是瀑布，守卫是单向的<span class="coarse">第 2 层</span></div>
     <p>pre / execute / post 是 waterfall（可改写、可短路）。中间的<b>单调守卫</b>只能否决、不能放行——后注册者永远无法把别人的拒绝翻回来。</p></div>
-  <div class="layer"><div class="layer-title">结果是判别联合<span class="coarse">第 3 层</span></div>
+  <div class="layer" data-detail="layer-3"><div class="layer-title">结果是判别联合<span class="coarse">第 3 层</span></div>
     <p>成功（<code>isError: false</code>，带 execution-local 的 <code>value</code>）或失败（<code>isError: true</code>，带 <code>ToolFailure</code>）。失败绝不带 value。</p></div>
-  <div class="layer"><div class="layer-title">每个 agent 的手不同<span class="coarse">第 4 层</span></div>
+  <div class="layer" data-detail="layer-4"><div class="layer-title">每个 agent 的手不同<span class="coarse">第 4 层</span></div>
     <p>scoped 工具遮蔽同名全局；<code>restrict</code> 过滤全局工具集。某个 agent 看到的工具清单可以和别人不一样，且在 prompt 里和执行时一致。</p></div>
 </div>
 
@@ -116,23 +116,23 @@ sequenceDiagram
 <table>
 <thead><tr><th>card 类型</th><th>用途</th></tr></thead>
 <tbody>
-<tr><td><code>generic</code></td><td>默认卡片；<code>locations</code> 标注它读/写的文件</td></tr>
-<tr><td><code>terminal</code></td><td>shell 命令 → 终端卡片（含 cwd）</td></tr>
-<tr><td><code>diff</code></td><td>文件创建/修改 → 内联 diff 卡片</td></tr>
-<tr><td><code>search</code></td><td>搜索结果（grep 匹配 / glob 路径）</td></tr>
-<tr><td><code>read</code></td><td>带行号的文件读取视图</td></tr>
-<tr><td><code>web</code></td><td>网页检索（search / fetch）</td></tr>
+<tr data-detail="row-generic"><td><code>generic</code></td><td>默认卡片；<code>locations</code> 标注它读/写的文件</td></tr>
+<tr data-detail="row-terminal"><td><code>terminal</code></td><td>shell 命令 → 终端卡片（含 cwd）</td></tr>
+<tr data-detail="row-diff"><td><code>diff</code></td><td>文件创建/修改 → 内联 diff 卡片</td></tr>
+<tr data-detail="row-search"><td><code>search</code></td><td>搜索结果（grep 匹配 / glob 路径）</td></tr>
+<tr data-detail="row-read"><td><code>read</code></td><td>带行号的文件读取视图</td></tr>
+<tr data-detail="row-web"><td><code>web</code></td><td>网页检索（search / fetch）</td></tr>
 </tbody>
 </table>
 
 <h2 id="terms">关键术语</h2>
 <dl>
-  <div class="term"><dt>ToolDefinition</dt><dd>schema + <code>execute()</code>，可选 <code>finalizeContent</code> 与 <code>presentCall/presentResult</code>。</dd></div>
-  <div class="term"><dt>ToolExecution</dt><dd>一次调用的不可变身份（name、arguments、agent、callId）；贯穿管线不变，杜绝「第二个不一致身份」。</dd></div>
-  <div class="term"><dt>单调守卫 ToolGuard</dt><dd>返回「否决理由」或 undefined；<b>没有 allow 结果</b>，监听顺序无法把拒绝变回放行。</dd></div>
-  <div class="term"><dt>executionMode</dt><dd>并行 vs 独占；只有精确 <code>true</code> 才算并行，未知/隐藏/异常一律按独占（fail-closed）。</dd></div>
-  <div class="term"><dt>concludesTurn</dt><dd>成功的工具结果可标记「提交后回合结束」。</dd></div>
-  <div class="term"><dt>finalizeContent</dt><dd>工具自有的、最后一道「纯内容」不变式，在结果冻结前恰好调用一次。</dd></div>
+  <div class="term" data-detail="term-ToolDefinition"><dt>ToolDefinition</dt><dd>schema + <code>execute()</code>，可选 <code>finalizeContent</code> 与 <code>presentCall/presentResult</code>。</dd></div>
+  <div class="term" data-detail="term-ToolExecution"><dt>ToolExecution</dt><dd>一次调用的不可变身份（name、arguments、agent、callId）；贯穿管线不变，杜绝「第二个不一致身份」。</dd></div>
+  <div class="term" data-detail="term-单调守卫 ToolGuard"><dt>单调守卫 ToolGuard</dt><dd>返回「否决理由」或 undefined；<b>没有 allow 结果</b>，监听顺序无法把拒绝变回放行。</dd></div>
+  <div class="term" data-detail="term-executionMode"><dt>executionMode</dt><dd>并行 vs 独占；只有精确 <code>true</code> 才算并行，未知/隐藏/异常一律按独占（fail-closed）。</dd></div>
+  <div class="term" data-detail="term-concludesTurn"><dt>concludesTurn</dt><dd>成功的工具结果可标记「提交后回合结束」。</dd></div>
+  <div class="term" data-detail="term-finalizeContent"><dt>finalizeContent</dt><dd>工具自有的、最后一道「纯内容」不变式，在结果冻结前恰好调用一次。</dd></div>
 </dl>
 
 <h2 id="relations">和谁协作</h2>
@@ -153,5 +153,7 @@ sequenceDiagram
 <script src="../assets/nav.js"></script>
 <script src="../assets/mermaid.min.js"></script>
 <script>mermaid.initialize({ startOnLoad: true, theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'default', securityLevel: 'strict' });</script>
+<script src="../assets/details/tools.js"></script>
+<script src="../assets/detail.js"></script>
 </body>
 </html>

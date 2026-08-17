@@ -28,17 +28,17 @@
 
 <h2 id="layers">由粗到细</h2>
 <div class="layers">
-  <div class="layer"><div class="layer-title">它是一本流水账<span class="coarse">第 0 层</span></div>
+  <div class="layer" data-detail="layer-0"><div class="layer-title">它是一本流水账<span class="coarse">第 0 层</span></div>
     <p>只往后写，从不涂改、从不删除。写进去就定格。</p></div>
-  <div class="layer"><div class="layer-title">每行是一条「类型化事件」<span class="coarse">第 1 层</span></div>
+  <div class="layer" data-detail="layer-1"><div class="layer-title">每行是一条「类型化事件」<span class="coarse">第 1 层</span></div>
     <p>一条 <code>SessionEvent</code> = <code>type</code>（哪种事）+ <code>seq</code>（序号 = log 长度，连续）+ <code>time</code>（时间戳）+ <code>data</code>（内容）。写进去后<b>深冻结</b>，代码再想改也改不动。</p></div>
-  <div class="layer"><div class="layer-title">事件分三类<span class="coarse">第 2 层</span></div>
+  <div class="layer" data-detail="layer-2"><div class="layer-title">事件分三类<span class="coarse">第 2 层</span></div>
     <p>① <b>边界标记</b>（turn/start、step/end…）；② <b>消息面 surface</b>（三种会产出模型消息的事件）；③ <b>日志专用</b>（原始 chunk、请求头、todo…）。只有②参与派生历史。</p></div>
-  <div class="layer"><div class="layer-title">历史是「投影」出来的<span class="coarse">第 3 层</span></div>
+  <div class="layer" data-detail="layer-3"><div class="layer-title">历史是「投影」出来的<span class="coarse">第 3 层</span></div>
     <p><code>deriveMessages()</code> 把日志投影成 <code>Message[]</code>。它有精确规则（见下文），不是「把所有事件串起来」。</p></div>
-  <div class="layer"><div class="layer-title">「改变」过去 = 遮蔽，不是删除<span class="coarse">第 4 层</span></div>
+  <div class="layer" data-detail="layer-4"><div class="layer-title">「改变」过去 = 遮蔽，不是删除<span class="coarse">第 4 层</span></div>
     <p>压缩历史不是删旧行，而是追加一行 <code>surfaceOp: replace</code> 去遮蔽一段。日志仍完整，只是派生历史「看不见」被遮蔽的部分。</p></div>
-  <div class="layer"><div class="layer-title">两条铁律<span class="coarse">第 5 层</span></div>
+  <div class="layer" data-detail="layer-5"><div class="layer-title">两条铁律<span class="coarse">第 5 层</span></div>
     <p><b>模型可见 ⟺ 已入账</b>：凡到模型请求的东西都能从日志重建。<b>未知事件默认拒绝重建</b>：读到不认识的事件类型宁可报错，也不静默丢数据（除非它标了 <code>ignorable: true</code>）。</p></div>
 </div>
 
@@ -47,19 +47,19 @@
 <table>
 <thead><tr><th>事件</th><th>数据</th><th>类别</th><th>作用</th></tr></thead>
 <tbody>
-<tr><td><code>turn/start</code></td><td><code>turn</code></td><td>边界</td><td>开一个回合（在认领输入之前）</td></tr>
-<tr><td><code>turn/end</code></td><td><code>turn, reason</code></td><td>边界</td><td>关回合，带结束原因</td></tr>
-<tr><td><code>step/start</code></td><td><code>turn, step</code></td><td>边界</td><td>开一步（一次模型调用 + 工具执行）</td></tr>
-<tr><td><code>step/end</code></td><td><code>turn, step</code></td><td>边界</td><td>关一步</td></tr>
-<tr><td><code>user/message</code></td><td><code>UserMessage</code></td><td><b>消息面</b></td><td>用户消息（含注入上下文）</td></tr>
-<tr><td><code>assistant/chunk</code></td><td><code>turn, step, chunk</code></td><td>日志专用</td><td>原始流 chunk，token 级回放保真</td></tr>
-<tr><td><code>assistant/message</code></td><td><code>turn, step, message, usage?</code></td><td><b>消息面</b></td><td>组装后的助手消息（派生历史用它）</td></tr>
-<tr><td><code>tool/call</code></td><td><code>turn, step, callId, name, arguments</code></td><td>日志专用</td><td>模型要调工具（参数原文，不解析）</td></tr>
-<tr><td><code>tool/result</code></td><td><code>turn, step, message, error?, meta?</code></td><td><b>消息面</b></td><td>工具执行的模型可见结果</td></tr>
-<tr><td><code>todo/write</code></td><td><code>todos</code></td><td>日志专用</td><td>待办清单整表快照，last-write-wins</td></tr>
-<tr><td><code>request/header</code></td><td><code>header, reason</code></td><td>日志专用</td><td>请求信封（配置 + 渲染的 system + 工具 schema）</td></tr>
-<tr><td><code>request/context</code></td><td><code>RequestContext</code></td><td>日志专用</td><td>路由容量（上下文窗口）元数据</td></tr>
-<tr><td><code>session/end-seed</code></td><td>空</td><td>日志专用</td><td>标记「种子历史结束、本次进程写入开始」</td></tr>
+<tr data-detail="row-turn/start"><td><code>turn/start</code></td><td><code>turn</code></td><td>边界</td><td>开一个回合（在认领输入之前）</td></tr>
+<tr data-detail="row-turn/end"><td><code>turn/end</code></td><td><code>turn, reason</code></td><td>边界</td><td>关回合，带结束原因</td></tr>
+<tr data-detail="row-step/start"><td><code>step/start</code></td><td><code>turn, step</code></td><td>边界</td><td>开一步（一次模型调用 + 工具执行）</td></tr>
+<tr data-detail="row-step/end"><td><code>step/end</code></td><td><code>turn, step</code></td><td>边界</td><td>关一步</td></tr>
+<tr data-detail="row-user/message"><td><code>user/message</code></td><td><code>UserMessage</code></td><td><b>消息面</b></td><td>用户消息（含注入上下文）</td></tr>
+<tr data-detail="row-assistant/chunk"><td><code>assistant/chunk</code></td><td><code>turn, step, chunk</code></td><td>日志专用</td><td>原始流 chunk，token 级回放保真</td></tr>
+<tr data-detail="row-assistant/message"><td><code>assistant/message</code></td><td><code>turn, step, message, usage?</code></td><td><b>消息面</b></td><td>组装后的助手消息（派生历史用它）</td></tr>
+<tr data-detail="row-tool/call"><td><code>tool/call</code></td><td><code>turn, step, callId, name, arguments</code></td><td>日志专用</td><td>模型要调工具（参数原文，不解析）</td></tr>
+<tr data-detail="row-tool/result"><td><code>tool/result</code></td><td><code>turn, step, message, error?, meta?</code></td><td><b>消息面</b></td><td>工具执行的模型可见结果</td></tr>
+<tr data-detail="row-todo/write"><td><code>todo/write</code></td><td><code>todos</code></td><td>日志专用</td><td>待办清单整表快照，last-write-wins</td></tr>
+<tr data-detail="row-request/header"><td><code>request/header</code></td><td><code>header, reason</code></td><td>日志专用</td><td>请求信封（配置 + 渲染的 system + 工具 schema）</td></tr>
+<tr data-detail="row-request/context"><td><code>request/context</code></td><td><code>RequestContext</code></td><td>日志专用</td><td>路由容量（上下文窗口）元数据</td></tr>
+<tr data-detail="row-session/end-seed"><td><code>session/end-seed</code></td><td>空</td><td>日志专用</td><td>标记「种子历史结束、本次进程写入开始」</td></tr>
 </tbody>
 </table>
 <div class="callout"><b>为什么 chunk 和 message 都留？</b><code>assistant/chunk</code> 是原始增量（回放、UI 的 token 级保真），<code>assistant/message</code> 是组装结果（派生历史用它）。两者都入账，但派生历史只认组装结果——空内容的 <code>assistant/message</code> 会被跳过（max-tokens 截断时仍记一条来保留 usage，但不进转录）。</div>
@@ -129,25 +129,25 @@ sequenceDiagram
 <table>
 <thead><tr><th>原因</th><th>含义</th></tr></thead>
 <tbody>
-<tr><td><code>completed</code></td><td>干净完成</td></tr>
-<tr><td><code>aborted</code></td><td>被取消请求打断</td></tr>
-<tr><td><code>blocked</code></td><td>被策略阻断</td></tr>
-<tr><td><code>error</code></td><td>失败（结构化 <code>LlmFailure</code>）</td></tr>
-<tr><td><code>max-tokens</code></td><td>某步触到输出 token 上限（即使插件让回合继续，也记 max-tokens 而非 completed——「被截断」的事实赢过后续续跑）</td></tr>
-<tr><td><code>interrupted</code></td><td>崩溃恢复合成的标记（loop 自己从不发这个）</td></tr>
+<tr data-detail="row-completed"><td><code>completed</code></td><td>干净完成</td></tr>
+<tr data-detail="row-aborted"><td><code>aborted</code></td><td>被取消请求打断</td></tr>
+<tr data-detail="row-blocked"><td><code>blocked</code></td><td>被策略阻断</td></tr>
+<tr data-detail="row-error"><td><code>error</code></td><td>失败（结构化 <code>LlmFailure</code>）</td></tr>
+<tr data-detail="row-max-tokens"><td><code>max-tokens</code></td><td>某步触到输出 token 上限（即使插件让回合继续，也记 max-tokens 而非 completed——「被截断」的事实赢过后续续跑）</td></tr>
+<tr data-detail="row-interrupted"><td><code>interrupted</code></td><td>崩溃恢复合成的标记（loop 自己从不发这个）</td></tr>
 </tbody>
 </table>
 
 <h2 id="terms">关键术语</h2>
 <dl>
-  <div class="term"><dt>SessionEvent</dt><dd>一条日志记录，按 <code>type</code> 判别联合：<code>switch (event.type)</code> 即可安全收窄 <code>data</code>。<code>seq</code> 单调且连续（= log.length）。</dd></div>
-  <div class="term"><dt>深冻结</dt><dd>事件及其嵌套数据在入账时深冻结，任何 cast 或普通 JS 都无法改写已提交历史。</dd></div>
-  <div class="term"><dt>SurfaceEventType</dt><dd>仅三种：<code>user/message</code>、<code>assistant/message</code>、<code>tool/result</code>。它们才携带 <code>surfaceOp</code> 与 <code>sourceEventSeqs</code>。</dd></div>
-  <div class="term"><dt>sourceEventSeqs</dt><dd>本事件「引用了哪些更早事件」的序号列表——例如一条 <code>assistant/message</code> 由哪些 <code>assistant/chunk</code> 组装而成。</dd></div>
-  <div class="term"><dt>ignorable</dt><dd>默认必读：遇到未知事件类型拒绝重建；只有标 <code>ignorable: true</code> 的纯信息事件可被安全跳过。</dd></div>
-  <div class="term"><dt>firstLiveSeq / end-seed</dt><dd>本次进程的第一次写入边界；<code>session/end-seed</code> 是它在磁盘上的投影，用于区分「继承的种子历史」和「本次活写」。</dd></div>
-  <div class="term"><dt>fork</dt><dd><code>ctx.sessions.fork(source, boundary?, childSessionId?)</code> 在边界处深拷贝种子事件，生成活子会话；拒绝落在「开放回合内部」的边界。</dd></div>
-  <div class="term"><dt>model-visible ⟺ logged</dt><dd>核心不变式：凡到模型请求的，必须能从日志重建；新增模型可见输入 → 必须新增事件类型。</dd></div>
+  <div class="term" data-detail="term-SessionEvent"><dt>SessionEvent</dt><dd>一条日志记录，按 <code>type</code> 判别联合：<code>switch (event.type)</code> 即可安全收窄 <code>data</code>。<code>seq</code> 单调且连续（= log.length）。</dd></div>
+  <div class="term" data-detail="term-深冻结"><dt>深冻结</dt><dd>事件及其嵌套数据在入账时深冻结，任何 cast 或普通 JS 都无法改写已提交历史。</dd></div>
+  <div class="term" data-detail="term-SurfaceEventType"><dt>SurfaceEventType</dt><dd>仅三种：<code>user/message</code>、<code>assistant/message</code>、<code>tool/result</code>。它们才携带 <code>surfaceOp</code> 与 <code>sourceEventSeqs</code>。</dd></div>
+  <div class="term" data-detail="term-sourceEventSeqs"><dt>sourceEventSeqs</dt><dd>本事件「引用了哪些更早事件」的序号列表——例如一条 <code>assistant/message</code> 由哪些 <code>assistant/chunk</code> 组装而成。</dd></div>
+  <div class="term" data-detail="term-ignorable"><dt>ignorable</dt><dd>默认必读：遇到未知事件类型拒绝重建；只有标 <code>ignorable: true</code> 的纯信息事件可被安全跳过。</dd></div>
+  <div class="term" data-detail="term-firstLiveSeq / end-seed"><dt>firstLiveSeq / end-seed</dt><dd>本次进程的第一次写入边界；<code>session/end-seed</code> 是它在磁盘上的投影，用于区分「继承的种子历史」和「本次活写」。</dd></div>
+  <div class="term" data-detail="term-fork"><dt>fork</dt><dd><code>ctx.sessions.fork(source, boundary?, childSessionId?)</code> 在边界处深拷贝种子事件，生成活子会话；拒绝落在「开放回合内部」的边界。</dd></div>
+  <div class="term" data-detail="term-model-visible ⟺ logged"><dt>model-visible ⟺ logged</dt><dd>核心不变式：凡到模型请求的，必须能从日志重建；新增模型可见输入 → 必须新增事件类型。</dd></div>
 </dl>
 
 <h2 id="relations">和谁协作</h2>
@@ -168,5 +168,7 @@ sequenceDiagram
 <script src="../assets/nav.js"></script>
 <script src="../assets/mermaid.min.js"></script>
 <script>mermaid.initialize({ startOnLoad: true, theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'default', securityLevel: 'strict' });</script>
+<script src="../assets/details/session.js"></script>
+<script src="../assets/detail.js"></script>
 </body>
 </html>

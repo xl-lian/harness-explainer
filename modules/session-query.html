@@ -22,15 +22,15 @@
 
 <h2 id="layers">由粗到细</h2>
 <div class="layers">
-  <div class="layer"><div class="layer-title">它是「查历史」的词汇<span class="coarse">第 0 层</span></div>
+  <div class="layer" data-detail="layer-0"><div class="layer-title">它是「查历史」的词汇<span class="coarse">第 0 层</span></div>
     <p>跨会话列举、过滤、搜索、追踪。</p></div>
-  <div class="layer"><div class="layer-title">live-preferred 语料<span class="coarse">第 1 层</span></div>
+  <div class="layer" data-detail="layer-1"><div class="layer-title">live-preferred 语料<span class="coarse">第 1 层</span></div>
     <p>同一 id 同时存在于活内存和持久化后端时，<b>优先读活内存</b>。</p></div>
-  <div class="layer"><div class="layer-title">每个事件有 surface 分类<span class="coarse">第 2 层</span></div>
+  <div class="layer" data-detail="layer-2"><div class="layer-title">每个事件有 surface 分类<span class="coarse">第 2 层</span></div>
     <p><code>current</code>（当前模型上下文）/ <code>shadowed</code>（被 replace 遮蔽）/ <code>log-only</code>（纯日志）。分类用和派生历史同一个 <code>foldSurface()</code>。</p></div>
-  <div class="layer"><div class="layer-title">过滤器 AND / OR<span class="coarse">第 3 层</span></div>
+  <div class="layer" data-detail="layer-3"><div class="layer-title">过滤器 AND / OR<span class="coarse">第 3 层</span></div>
     <p>过滤器数组 AND 组合；一个 list 子句内的 values OR 组合；区间是闭区间。</p></div>
-  <div class="layer"><div class="layer-title">全文搜索 + 游标分页<span class="coarse">第 4 层</span></div>
+  <div class="layer" data-detail="layer-4"><div class="layer-title">全文搜索 + 游标分页<span class="coarse">第 4 层</span></div>
     <p>查询当「数据」解释（不是 FTS 语法）；opaque 游标绑定到规范化查询 + 元数据过滤器 + limit。</p></div>
 </div>
 
@@ -54,9 +54,9 @@ flowchart TD
 <table>
 <thead><tr><th>会话过滤器</th><th>事件过滤器</th></tr></thead>
 <tbody>
-<tr><td><code>id</code> / <code>cwd</code> / <code>parent</code>（list，OR）</td><td><code>type</code> / <code>surface</code>（list，OR）</td></tr>
-<tr><td><code>created-at</code>（闭区间）</td><td><code>seq</code> / <code>time</code>（闭区间）</td></tr>
-<tr><td><code>availability</code>（live/persisted）</td><td><code>text</code>（字面、大小写不敏感、空白灵活的语义文本扫描）</td></tr>
+<tr data-detail="row-id / cwd / parent（list，OR）"><td><code>id</code> / <code>cwd</code> / <code>parent</code>（list，OR）</td><td><code>type</code> / <code>surface</code>（list，OR）</td></tr>
+<tr data-detail="row-created-at（闭区间）"><td><code>created-at</code>（闭区间）</td><td><code>seq</code> / <code>time</code>（闭区间）</td></tr>
+<tr data-detail="row-availability（live/persisted）"><td><code>availability</code>（live/persisted）</td><td><code>text</code>（字面、大小写不敏感、空白灵活的语义文本扫描）</td></tr>
 </tbody>
 </table>
 <p>事件 <code>text</code> 子句是 provider 无关的正则扫描，独立于全文 provider。消息、推理、工具调用/结果、被阻断的 prompt、todo、失败/状态详情都贡献语义文本；结构事件和流 chunk 不贡献。</p>
@@ -93,11 +93,11 @@ flowchart LR
 
 <h2 id="terms">关键术语</h2>
 <dl>
-  <div class="term"><dt>SessionEventSurface</dt><dd><code>current</code> / <code>shadowed</code> / <code>log-only</code> 三分类，用 <code>foldSurface()</code> 计算。</dd></div>
-  <div class="term"><dt>SessionRecord</dt><dd>一个逻辑会话的轻量身份 + 源可用性（<code>live</code> / <code>persisted</code>）。</dd></div>
-  <div class="term"><dt>SessionSearchCursor</dt><dd>provider 拥有的不透明续页令牌，绑定到规范化请求。</dd></div>
-  <div class="term"><dt>语义文本</dt><dd>第一方可搜索文本：消息、推理、工具调用/结果、blocked prompt、todo、失败/状态；结构事件与 chunk 不参与。</dd></div>
-  <div class="term"><dt>错误码</dt><dd>闭合的 17 个 <code>SESSION_QUERY_*</code> 码，区分请求校验、缺失目标、malformed surface、可选后端失败、搜索被禁用、源元数据冲突。</dd></div>
+  <div class="term" data-detail="term-SessionEventSurface"><dt>SessionEventSurface</dt><dd><code>current</code> / <code>shadowed</code> / <code>log-only</code> 三分类，用 <code>foldSurface()</code> 计算。</dd></div>
+  <div class="term" data-detail="term-SessionRecord"><dt>SessionRecord</dt><dd>一个逻辑会话的轻量身份 + 源可用性（<code>live</code> / <code>persisted</code>）。</dd></div>
+  <div class="term" data-detail="term-SessionSearchCursor"><dt>SessionSearchCursor</dt><dd>provider 拥有的不透明续页令牌，绑定到规范化请求。</dd></div>
+  <div class="term" data-detail="term-语义文本"><dt>语义文本</dt><dd>第一方可搜索文本：消息、推理、工具调用/结果、blocked prompt、todo、失败/状态；结构事件与 chunk 不参与。</dd></div>
+  <div class="term" data-detail="term-错误码"><dt>错误码</dt><dd>闭合的 17 个 <code>SESSION_QUERY_*</code> 码，区分请求校验、缺失目标、malformed surface、可选后端失败、搜索被禁用、源元数据冲突。</dd></div>
 </dl>
 
 <h2 id="relations">和谁协作</h2>
@@ -117,5 +117,7 @@ flowchart LR
 <script src="../assets/nav.js"></script>
 <script src="../assets/mermaid.min.js"></script>
 <script>mermaid.initialize({ startOnLoad: true, theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'default', securityLevel: 'strict' });</script>
+<script src="../assets/details/session-query.js"></script>
+<script src="../assets/detail.js"></script>
 </body>
 </html>

@@ -22,15 +22,15 @@
 
 <h2 id="layers">由粗到细</h2>
 <div class="layers">
-  <div class="layer"><div class="layer-title">它是循环<span class="coarse">第 0 层</span></div>
+  <div class="layer" data-detail="layer-0"><div class="layer-title">它是循环<span class="coarse">第 0 层</span></div>
     <p>反复驱动其它模块，直到该停。</p></div>
-  <div class="layer"><div class="layer-title">两个词：turn 与 step<span class="coarse">第 1 层</span></div>
+  <div class="layer" data-detail="layer-1"><div class="layer-title">两个词：turn 与 step<span class="coarse">第 1 层</span></div>
     <p><b>step</b> = 一次模型请求 + 它引发的工具执行；<b>turn</b> = 零到多个 step，从认领输入开到「不再欠任何东西」才关。</p></div>
-  <div class="layer"><div class="layer-title">一个 step 的固定顺序<span class="coarse">第 2 层</span></div>
+  <div class="layer" data-detail="layer-2"><div class="layer-title">一个 step 的固定顺序<span class="coarse">第 2 层</span></div>
     <p>claim → pre-step → 组装 → request → 收流 →（要工具就执行）→ 记结果 → 决定要不要下一步。</p></div>
-  <div class="layer"><div class="layer-title">拦截点各有派发模式<span class="coarse">第 3 层</span></div>
+  <div class="layer" data-detail="layer-3"><div class="layer-title">拦截点各有派发模式<span class="coarse">第 3 层</span></div>
     <p>决定/改写用 waterfall（必须调 <code>next()</code> 委托）；收尾检查用 serial（无 <code>next()</code>）。见下面的对照表。</p></div>
-  <div class="layer"><div class="layer-title">失败可以恢复<span class="coarse">第 4 层</span></div>
+  <div class="layer" data-detail="layer-4"><div class="layer-title">失败可以恢复<span class="coarse">第 4 层</span></div>
     <p>请求失败走 <code>agent/request-error</code>（waterfall），监听器可返回 <code>retry</code>；否则原错误成为回合错误。</p></div>
 </div>
 
@@ -38,16 +38,16 @@
 <table>
 <thead><tr><th>事件</th><th>模式</th><th>角色</th></tr></thead>
 <tbody>
-<tr><td><code>agent/pre-step</code></td><td>waterfall</td><td>决定模型看到什么：可改写/拒绝；拒绝或空的首次 claim 会关一个没花 step 的 durable turn</td></tr>
-<tr><td><code>agent/request</code></td><td>waterfall</td><td>拦截/改写请求（可换 provider/model/采样）</td></tr>
-<tr><td><code>llm/stream</code></td><td>waterfall</td><td>拦截流</td></tr>
-<tr><td><code>tools/pre-execute</code></td><td>waterfall</td><td>工具执行前：allow / deny / ask</td></tr>
-<tr><td><code>tools/execute</code></td><td>waterfall</td><td>工具执行环绕：timeout / retry / metrics</td></tr>
-<tr><td><code>tools/post-execute</code></td><td>waterfall</td><td>工具执行后：accept / block / replace</td></tr>
-<tr><td><code>agent/request-error</code></td><td>waterfall</td><td>请求失败恢复：返回 <code>retry</code> 或保留原错误</td></tr>
-<tr><td><code>agent/turn-stopping</code></td><td>serial（无 next）</td><td>回合收尾检查点，可介入叫停</td></tr>
-<tr><td><code>session/event</code></td><td>emit</td><td>广播每个入账的会话事件</td></tr>
-<tr><td><code>agent/status</code></td><td>emit</td><td>状态转换通知（idle / running）</td></tr>
+<tr data-detail="row-agent/pre-step"><td><code>agent/pre-step</code></td><td>waterfall</td><td>决定模型看到什么：可改写/拒绝；拒绝或空的首次 claim 会关一个没花 step 的 durable turn</td></tr>
+<tr data-detail="row-agent/request"><td><code>agent/request</code></td><td>waterfall</td><td>拦截/改写请求（可换 provider/model/采样）</td></tr>
+<tr data-detail="row-llm/stream"><td><code>llm/stream</code></td><td>waterfall</td><td>拦截流</td></tr>
+<tr data-detail="row-tools/pre-execute"><td><code>tools/pre-execute</code></td><td>waterfall</td><td>工具执行前：allow / deny / ask</td></tr>
+<tr data-detail="row-tools/execute"><td><code>tools/execute</code></td><td>waterfall</td><td>工具执行环绕：timeout / retry / metrics</td></tr>
+<tr data-detail="row-tools/post-execute"><td><code>tools/post-execute</code></td><td>waterfall</td><td>工具执行后：accept / block / replace</td></tr>
+<tr data-detail="row-agent/request-error"><td><code>agent/request-error</code></td><td>waterfall</td><td>请求失败恢复：返回 <code>retry</code> 或保留原错误</td></tr>
+<tr data-detail="row-agent/turn-stopping"><td><code>agent/turn-stopping</code></td><td>serial（无 next）</td><td>回合收尾检查点，可介入叫停</td></tr>
+<tr data-detail="row-session/event"><td><code>session/event</code></td><td>emit</td><td>广播每个入账的会话事件</td></tr>
+<tr data-detail="row-agent/status"><td><code>agent/status</code></td><td>emit</td><td>状态转换通知（idle / running）</td></tr>
 </tbody>
 </table>
 
@@ -113,12 +113,12 @@ sequenceDiagram
 
 <h2 id="terms">关键术语</h2>
 <dl>
-  <div class="term"><dt>turn</dt><dd>一次被接纳输入的排水，模型与工具都停（或策略介入）后结束。</dd></div>
-  <div class="term"><dt>step</dt><dd>一次模型请求 + 它引发的工具执行；turn 可含零到多步。</dd></div>
-  <div class="term"><dt>claim</dt><dd>从 inbox 认领「下一步输入 + 一条排队消息」。</dd></div>
-  <div class="term"><dt>agent/pre-step</dt><dd>waterfall：决定模型看到什么，可重写或拒绝（拒绝也关一个没花 step 的 durable turn）。</dd></div>
-  <div class="term"><dt>agent/request-error</dt><dd>waterfall：失败的恢复口，返回 retry 或保留原错误。</dd></div>
-  <div class="term"><dt>derive</dt><dd>从 session 日志重新推导模型历史——「模型可见 ⟺ 已入账」的落地。</dd></div>
+  <div class="term" data-detail="term-turn"><dt>turn</dt><dd>一次被接纳输入的排水，模型与工具都停（或策略介入）后结束。</dd></div>
+  <div class="term" data-detail="term-step"><dt>step</dt><dd>一次模型请求 + 它引发的工具执行；turn 可含零到多步。</dd></div>
+  <div class="term" data-detail="term-claim"><dt>claim</dt><dd>从 inbox 认领「下一步输入 + 一条排队消息」。</dd></div>
+  <div class="term" data-detail="term-agent/pre-step"><dt>agent/pre-step</dt><dd>waterfall：决定模型看到什么，可重写或拒绝（拒绝也关一个没花 step 的 durable turn）。</dd></div>
+  <div class="term" data-detail="term-agent/request-error"><dt>agent/request-error</dt><dd>waterfall：失败的恢复口，返回 retry 或保留原错误。</dd></div>
+  <div class="term" data-detail="term-derive"><dt>derive</dt><dd>从 session 日志重新推导模型历史——「模型可见 ⟺ 已入账」的落地。</dd></div>
 </dl>
 
 <h2 id="relations">和谁协作</h2>
@@ -140,5 +140,7 @@ sequenceDiagram
 <script src="../assets/nav.js"></script>
 <script src="../assets/mermaid.min.js"></script>
 <script>mermaid.initialize({ startOnLoad: true, theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'default', securityLevel: 'strict' });</script>
+<script src="../assets/details/agent-loop.js"></script>
+<script src="../assets/detail.js"></script>
 </body>
 </html>

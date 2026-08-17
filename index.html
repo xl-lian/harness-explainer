@@ -19,19 +19,19 @@
 
 <h2 id="read-first">先读：由粗到细的七层导读</h2>
 <div class="layers">
-  <div class="layer"><div class="layer-title">它是什么<span class="coarse">第 0 层</span></div>
+  <div class="layer" data-detail="layer-0"><div class="layer-title">它是什么<span class="coarse">第 0 层</span></div>
     <p>一个搭 AI agent 的积木框架。agent = 一个会自己动手干活的 AI；harness 给你积木和插槽板，你按需拼。</p></div>
-  <div class="layer"><div class="layer-title">它解决什么问题<span class="coarse">第 1 层</span></div>
+  <div class="layer" data-detail="layer-1"><div class="layer-title">它解决什么问题<span class="coarse">第 1 层</span></div>
     <p>光有大模型只会聊天。要让它读文件、跑命令、搜网页、记住对话，需要一整套外围：记忆、模型接口、工具、主循环。harness 把这套东西标准化并拼起来。</p></div>
-  <div class="layer"><div class="layer-title">最小骨架：四块积木<span class="coarse">第 2 层</span></div>
+  <div class="layer" data-detail="layer-2"><div class="layer-title">最小骨架：四块积木<span class="coarse">第 2 层</span></div>
     <p>① 记忆（session）② 大脑（llm）③ 手（tools）④ 循环（agent-loop）。记忆是唯一事实来源，其余都可换。</p></div>
-  <div class="layer"><div class="layer-title">积木怎么协作：两条规则<span class="coarse">第 3 层</span></div>
+  <div class="layer" data-detail="layer-3"><div class="layer-title">积木怎么协作：两条规则<span class="coarse">第 3 层</span></div>
     <p>规则一：靠名字（<code>ctx.tools</code> 等）找对方，不直接 import 实现。规则二：靠「事件」通知别人（喊话 + 收听）。</p></div>
-  <div class="layer"><div class="layer-title">一次对话怎么跑：turn / step<span class="coarse">第 4 层</span></div>
+  <div class="layer" data-detail="layer-4"><div class="layer-title">一次对话怎么跑：turn / step<span class="coarse">第 4 层</span></div>
     <p>一个 turn 里走多个 step；每个 step = 问模型一次 + 执行它要调的工具。每一步干了什么、模型说了什么，全写进记忆。</p></div>
-  <div class="layer"><div class="layer-title">怎么拼积木：profile / bundle / patch<span class="coarse">第 5 层</span></div>
+  <div class="layer" data-detail="layer-5"><div class="layer-title">怎么拼积木：profile / bundle / patch<span class="coarse">第 5 层</span></div>
     <p>拼法写在配置里，patch 像补丁一样盖在默认拼法上。换模型、加工具、换沙箱，很多时候就是改配置。</p></div>
-  <div class="layer"><div class="layer-title">怎么扩展 / 替换：能力三件套<span class="coarse">第 6 层</span></div>
+  <div class="layer" data-detail="layer-6"><div class="layer-title">怎么扩展 / 替换：能力三件套<span class="coarse">第 6 层</span></div>
     <p>每种能力拆成「定义 / 实现 / 使用」三件套。造新积木 = 注册一块；换积木 = 只换「实现」那块；半路插手 = 订阅事件。</p></div>
 </div>
 
@@ -167,5 +167,7 @@ flowchart TB
 <script src="assets/nav.js"></script>
 <script src="assets/mermaid.min.js"></script>
 <script>mermaid.initialize({ startOnLoad: true, theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'default', securityLevel: 'strict' });</script>
+<script src="assets/details/index.js"></script>
+<script src="assets/detail.js"></script>
 </body>
 </html>

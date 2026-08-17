@@ -22,17 +22,17 @@
 
 <h2 id="layers">由粗到细</h2>
 <div class="layers">
-  <div class="layer"><div class="layer-title">它是翻译官<span class="coarse">第 0 层</span></div>
+  <div class="layer" data-detail="layer-0"><div class="layer-title">它是翻译官<span class="coarse">第 0 层</span></div>
     <p>统一请求进、统一流回，中间接具体提供商。</p></div>
-  <div class="layer"><div class="layer-title">三套统一词汇<span class="coarse">第 1 层</span></div>
+  <div class="layer" data-detail="layer-1"><div class="layer-title">三套统一词汇<span class="coarse">第 1 层</span></div>
     <p><b>消息</b>（<code>Message</code> + <code>ContentBlock</code>）、<b>请求</b>（<code>GenerateOptions</code>）、<b>流</b>（<code>StreamChunk</code>）。</p></div>
-  <div class="layer"><div class="layer-title">一条消息 = 一组内容块<span class="coarse">第 2 层</span></div>
+  <div class="layer" data-detail="layer-2"><div class="layer-title">一条消息 = 一组内容块<span class="coarse">第 2 层</span></div>
     <p>消息不是字符串，是类型化<b>内容块</b>的数组：文本、推理、图片、工具调用、工具结果。</p></div>
-  <div class="layer"><div class="layer-title">流是「原始 chunk」<span class="coarse">第 3 层</span></div>
+  <div class="layer" data-detail="layer-3"><div class="layer-title">流是「原始 chunk」<span class="coarse">第 3 层</span></div>
     <p>回复是一串 <code>StreamChunk</code>，用 <code>BlockAssembler</code> 折回完整消息。loop 一边把 chunk 写进日志，一边喂给组装器。</p></div>
-  <div class="layer"><div class="layer-title">adapter 只实现一个方法<span class="coarse">第 4 层</span></div>
+  <div class="layer" data-detail="layer-4"><div class="layer-title">adapter 只实现一个方法<span class="coarse">第 4 层</span></div>
     <p>继承 <code>LlmAdapter</code>，实现 <code>stream()</code> 即可；但要遵守三条契约（见下）。</p></div>
-  <div class="layer"><div class="layer-title">路由靠 provider 名<span class="coarse">第 5 层</span></div>
+  <div class="layer" data-detail="layer-5"><div class="layer-title">路由靠 provider 名<span class="coarse">第 5 层</span></div>
     <p><code>provider</code> 选 adapter，<code>model</code> 交给该 adapter 解释（不必预先注册）。换提供商 = 注册另一个 adapter。</p></div>
 </div>
 
@@ -41,11 +41,11 @@
 <table>
 <thead><tr><th>块类型</th><th>字段</th><th>含义</th></tr></thead>
 <tbody>
-<tr><td><code>text</code></td><td><code>text</code></td><td>可见文本</td></tr>
-<tr><td><code>reasoning</code></td><td><code>thinking</code></td><td>推理过程（与可见文本区分）</td></tr>
-<tr><td><code>image</code></td><td>附件引用</td><td>持久的图片附件</td></tr>
-<tr><td><code>tool-call</code></td><td><code>id, name, arguments</code></td><td>一次工具调用（参数是原始 JSON 字符串）</td></tr>
-<tr><td><code>tool-result</code></td><td><code>toolCallId, content, isError?</code></td><td>工具结果（内容又是嵌套块数组）</td></tr>
+<tr data-detail="row-text"><td><code>text</code></td><td><code>text</code></td><td>可见文本</td></tr>
+<tr data-detail="row-reasoning"><td><code>reasoning</code></td><td><code>thinking</code></td><td>推理过程（与可见文本区分）</td></tr>
+<tr data-detail="row-image"><td><code>image</code></td><td>附件引用</td><td>持久的图片附件</td></tr>
+<tr data-detail="row-tool-call"><td><code>tool-call</code></td><td><code>id, name, arguments</code></td><td>一次工具调用（参数是原始 JSON 字符串）</td></tr>
+<tr data-detail="row-tool-result"><td><code>tool-result</code></td><td><code>toolCallId, content, isError?</code></td><td>工具结果（内容又是嵌套块数组）</td></tr>
 </tbody>
 </table>
 <p>一条 <code>Message</code> = <code>id</code>（跨边界稳定的身份）+ <code>role</code>（system/user/assistant）+ <code>content</code>（块数组）+ <code>source</code>（出处）。<code>source.kind</code> 回答「谁产生的」，可选的 <code>form</code> 回答「这是哪类信息」（instructions / catalog / snapshot / notice / relay / recall），两者独立。</p>
@@ -55,13 +55,13 @@
 <table>
 <thead><tr><th>变体</th><th>作用</th></tr></thead>
 <tbody>
-<tr><td><code>block-start</code></td><td>声明一个新块（index + 类型）</td></tr>
-<tr><td><code>text-delta</code></td><td>文本增量</td></tr>
-<tr><td><code>reasoning-delta</code></td><td>推理增量</td></tr>
-<tr><td><code>tool-call-delta</code></td><td>工具调用的增量（id / name / 参数片段）</td></tr>
-<tr><td><code>block-end</code></td><td>该块组装完成（携带完整块）</td></tr>
-<tr><td><code>usage</code></td><td>token 计量（在 finish 之前）</td></tr>
-<tr><td><code>finish</code></td><td>终止：<code>reason</code> + 可选的 replay 状态</td></tr>
+<tr data-detail="row-block-start"><td><code>block-start</code></td><td>声明一个新块（index + 类型）</td></tr>
+<tr data-detail="row-text-delta"><td><code>text-delta</code></td><td>文本增量</td></tr>
+<tr data-detail="row-reasoning-delta"><td><code>reasoning-delta</code></td><td>推理增量</td></tr>
+<tr data-detail="row-tool-call-delta"><td><code>tool-call-delta</code></td><td>工具调用的增量（id / name / 参数片段）</td></tr>
+<tr data-detail="row-block-end"><td><code>block-end</code></td><td>该块组装完成（携带完整块）</td></tr>
+<tr data-detail="row-usage"><td><code>usage</code></td><td>token 计量（在 finish 之前）</td></tr>
+<tr data-detail="row-finish"><td><code>finish</code></td><td>终止：<code>reason</code> + 可选的 replay 状态</td></tr>
 </tbody>
 </table>
 
@@ -111,12 +111,12 @@ sequenceDiagram
 
 <h2 id="terms">关键术语</h2>
 <dl>
-  <div class="term"><dt>GenerateOptions</dt><dd>一次完整请求：provider、model、reasoningEffort、messages、system、tools、temperature、maxTokens、stop、signal、sessionId、purpose。</dd></div>
-  <div class="term"><dt>BlockAssembler</dt><dd>共享组装器：<code>push()</code> 喂 chunk，<code>blocks()/message()/usage/finish</code> 读结果；容忍「只发增量」的协议。</dd></div>
-  <div class="term"><dt>FinishReason</dt><dd>模型为什么停：stop / tool-calls / max-tokens / aborted / error（可扩展）。</dd></div>
-  <div class="term"><dt>TokenUsage</dt><dd>按次计量，字段<b>不相交</b>：input / output / cacheRead / cacheWrite / reasoning；计费输入 = 前三者之和。</dd></div>
-  <div class="term"><dt>LlmFailure</dt><dd>可序列化的失败事实：message、code、status?、providerRetryAfterMs?、requestId?。是否可重试由策略决定。</dd></div>
-  <div class="term"><dt>AssistantProvenance</dt><dd>助手消息的「出处」：provider、model，以及可选的 adapter 私有 <code>replayState</code>（回放用）。</dd></div>
+  <div class="term" data-detail="term-GenerateOptions"><dt>GenerateOptions</dt><dd>一次完整请求：provider、model、reasoningEffort、messages、system、tools、temperature、maxTokens、stop、signal、sessionId、purpose。</dd></div>
+  <div class="term" data-detail="term-BlockAssembler"><dt>BlockAssembler</dt><dd>共享组装器：<code>push()</code> 喂 chunk，<code>blocks()/message()/usage/finish</code> 读结果；容忍「只发增量」的协议。</dd></div>
+  <div class="term" data-detail="term-FinishReason"><dt>FinishReason</dt><dd>模型为什么停：stop / tool-calls / max-tokens / aborted / error（可扩展）。</dd></div>
+  <div class="term" data-detail="term-TokenUsage"><dt>TokenUsage</dt><dd>按次计量，字段<b>不相交</b>：input / output / cacheRead / cacheWrite / reasoning；计费输入 = 前三者之和。</dd></div>
+  <div class="term" data-detail="term-LlmFailure"><dt>LlmFailure</dt><dd>可序列化的失败事实：message、code、status?、providerRetryAfterMs?、requestId?。是否可重试由策略决定。</dd></div>
+  <div class="term" data-detail="term-AssistantProvenance"><dt>AssistantProvenance</dt><dd>助手消息的「出处」：provider、model，以及可选的 adapter 私有 <code>replayState</code>（回放用）。</dd></div>
 </dl>
 
 <h2 id="relations">和谁协作</h2>
@@ -137,5 +137,7 @@ sequenceDiagram
 <script src="../assets/nav.js"></script>
 <script src="../assets/mermaid.min.js"></script>
 <script>mermaid.initialize({ startOnLoad: true, theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'default', securityLevel: 'strict' });</script>
+<script src="../assets/details/llm.js"></script>
+<script src="../assets/detail.js"></script>
 </body>
 </html>

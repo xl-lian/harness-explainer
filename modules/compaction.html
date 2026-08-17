@@ -22,15 +22,15 @@
 
 <h2 id="layers">由粗到细</h2>
 <div class="layers">
-  <div class="layer"><div class="layer-title">它是可选能力，不是脊柱<span class="coarse">第 0 层</span></div>
+  <div class="layer" data-detail="layer-0"><div class="layer-title">它是可选能力，不是脊柱<span class="coarse">第 0 层</span></div>
     <p>像 bash 一样拆三件套：Definition（<code>ctx.compaction</code>）、Provider（<code>compaction-basic</code>）、Consumer（<code>command-compact</code> 命令）。</p></div>
-  <div class="layer"><div class="layer-title">核心是「遮蔽」，不是「删除」<span class="coarse">第 1 层</span></div>
+  <div class="layer" data-detail="layer-1"><div class="layer-title">核心是「遮蔽」，不是「删除」<span class="coarse">第 1 层</span></div>
     <p>摘要骑在一个 <code>user/message</code> + <code>surfaceOp: replace</code> 上，遮蔽一段旧的 surface 节点。</p></div>
-  <div class="layer"><div class="layer-title">三次事件 = 一把锁<span class="coarse">第 2 层</span></div>
+  <div class="layer" data-detail="layer-2"><div class="layer-title">三次事件 = 一把锁<span class="coarse">第 2 层</span></div>
     <p><code>compaction/start</code>（拿锁）→ <code>summary</code> → <code>compaction/end</code>（放锁）。锁最后才放，崩溃会产生「有 start 无 end」的可检测孤儿锁。</p></div>
-  <div class="layer"><div class="layer-title">两种触发<span class="coarse">第 3 层</span></div>
+  <div class="layer" data-detail="layer-3"><div class="layer-title">两种触发<span class="coarse">第 3 层</span></div>
     <p><code>pressure</code>（<code>agent/pre-step</code> 序列，请求派生前）vs <code>context-overflow</code>（<code>agent/request-error</code> 规范溢出）。</p></div>
-  <div class="layer"><div class="layer-title">可选：先裁剪工具结果<span class="coarse">第 4 层</span></div>
+  <div class="layer" data-detail="layer-4"><div class="layer-title">可选：先裁剪工具结果<span class="coarse">第 4 层</span></div>
     <p>范围选择前，可选地调用 <code>toolResultPruner</code> 把超大工具结果替换成精简版，再重新计量。</p></div>
 </div>
 
@@ -39,9 +39,9 @@
 <table>
 <thead><tr><th>事件</th><th>数据</th><th>角色</th></tr></thead>
 <tbody>
-<tr><td><code>compaction/start</code></td><td><code>{ turn }</code></td><td>拿日志记录的锁；数字 = 自动回合，null = 手动独立尝试</td></tr>
-<tr><td><code>compaction/summary</code></td><td>summary、rawOutput?、llmStreamCall?、shadowedRange、shadowedSeqs、shadowedTokenCount、provider、model、maxTokens?、usage?</td><td>摘要投影 + 被遮蔽的范围/序号/估计 token 数 + 摘要调用的信封（让请求可从「日志 + 代码」重建）</td></tr>
-<tr><td><code>compaction/end</code></td><td><code>{ turn, error? }</code></td><td>用同样的 owner 放锁（error 记录失败尝试）</td></tr>
+<tr data-detail="row-compaction/start"><td><code>compaction/start</code></td><td><code>{ turn }</code></td><td>拿日志记录的锁；数字 = 自动回合，null = 手动独立尝试</td></tr>
+<tr data-detail="row-compaction/summary"><td><code>compaction/summary</code></td><td>summary、rawOutput?、llmStreamCall?、shadowedRange、shadowedSeqs、shadowedTokenCount、provider、model、maxTokens?、usage?</td><td>摘要投影 + 被遮蔽的范围/序号/估计 token 数 + 摘要调用的信封（让请求可从「日志 + 代码」重建）</td></tr>
+<tr data-detail="row-compaction/end"><td><code>compaction/end</code></td><td><code>{ turn, error? }</code></td><td>用同样的 owner 放锁（error 记录失败尝试）</td></tr>
 </tbody>
 </table>
 
@@ -121,11 +121,11 @@ sequenceDiagram
 
 <h2 id="terms">关键术语</h2>
 <dl>
-  <div class="term"><dt>CompactionTrigger</dt><dd><code>pressure</code>（普通压力）或 <code>context-overflow</code>（确认溢出，可更激进）。</dd></div>
-  <div class="term"><dt>compactNow / compactRegion</dt><dd>前者在回合间作维护任务、低于压力时也做一次有效减排；后者压缩一个显式 inclusive surface 区间。</dd></div>
-  <div class="term"><dt>孤儿锁</dt><dd><code>compaction/start</code> 无配对 <code>end</code>——锁最后释放的产物，可检测；<code>session/end-seed</code> 之前的孤儿锁是旧生命周期的过期证据，忽略。</dd></div>
-  <div class="term"><dt>toolPairingBalanced</dt><dd>区域边界保持「工具调用/结果」配对（但不保持整回合），允许一个超大回合里已关闭的早期 step 被压缩。</dd></div>
-  <div class="term"><dt>ManualCompactionErrorCode</dt><dd>busy / cancelled / changed / summary / commit / persistence；<code>changed</code> 和 <code>summary</code> 不动 surface，但仍关闭并持久化失败尝试。</dd></div>
+  <div class="term" data-detail="term-CompactionTrigger"><dt>CompactionTrigger</dt><dd><code>pressure</code>（普通压力）或 <code>context-overflow</code>（确认溢出，可更激进）。</dd></div>
+  <div class="term" data-detail="term-compactNow / compactRegion"><dt>compactNow / compactRegion</dt><dd>前者在回合间作维护任务、低于压力时也做一次有效减排；后者压缩一个显式 inclusive surface 区间。</dd></div>
+  <div class="term" data-detail="term-孤儿锁"><dt>孤儿锁</dt><dd><code>compaction/start</code> 无配对 <code>end</code>——锁最后释放的产物，可检测；<code>session/end-seed</code> 之前的孤儿锁是旧生命周期的过期证据，忽略。</dd></div>
+  <div class="term" data-detail="term-toolPairingBalanced"><dt>toolPairingBalanced</dt><dd>区域边界保持「工具调用/结果」配对（但不保持整回合），允许一个超大回合里已关闭的早期 step 被压缩。</dd></div>
+  <div class="term" data-detail="term-ManualCompactionErrorCode"><dt>ManualCompactionErrorCode</dt><dd>busy / cancelled / changed / summary / commit / persistence；<code>changed</code> 和 <code>summary</code> 不动 surface，但仍关闭并持久化失败尝试。</dd></div>
 </dl>
 
 <h2 id="relations">和谁协作</h2>
@@ -146,5 +146,7 @@ sequenceDiagram
 <script src="../assets/nav.js"></script>
 <script src="../assets/mermaid.min.js"></script>
 <script>mermaid.initialize({ startOnLoad: true, theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'default', securityLevel: 'strict' });</script>
+<script src="../assets/details/compaction.js"></script>
+<script src="../assets/detail.js"></script>
 </body>
 </html>

@@ -27,17 +27,17 @@
 
 <h2 id="layers">由粗到细</h2>
 <div class="layers">
-  <div class="layer"><div class="layer-title">它把内存日志存到盘上<span class="coarse">第 0 层</span></div>
+  <div class="layer" data-detail="layer-0"><div class="layer-title">它把内存日志存到盘上<span class="coarse">第 0 层</span></div>
     <p>否则重启就失忆。</p></div>
-  <div class="layer"><div class="layer-title">它是「接缝」，两个后端<span class="coarse">第 1 层</span></div>
+  <div class="layer" data-detail="layer-1"><div class="layer-title">它是「接缝」，两个后端<span class="coarse">第 1 层</span></div>
     <p>抽象服务 <code>SessionPersistence</code>（locate/create/append/load/inspect…）+ 两个可互换后端。复用 <code>SessionEvent</code>，<b>没有第二种持久化事件类型</b>。</p></div>
-  <div class="layer"><div class="layer-title">写是异步批处理的<span class="coarse">第 2 层</span></div>
+  <div class="layer" data-detail="layer-2"><div class="layer-title">写是异步批处理的<span class="coarse">第 2 层</span></div>
     <p>事件同步通知、异步拷贝、固定窗口批量落盘；<code>session/flush</code> 强制 drain。</p></div>
-  <div class="layer"><div class="layer-title">崩溃不截断，补一个「中断」标记<span class="coarse">第 3 层</span></div>
+  <div class="layer" data-detail="layer-3"><div class="layer-title">崩溃不截断，补一个「中断」标记<span class="coarse">第 3 层</span></div>
     <p>重载到崩在 turn 中间（有 <code>turn/start</code> 无 <code>turn/end</code>）不截断，而是补一个合成的 <code>turn/end { reason: 'interrupted' }</code> 让执行配对平衡。</p></div>
-  <div class="layer"><div class="layer-title">元数据与事件分开<span class="coarse">第 4 层</span></div>
+  <div class="layer" data-detail="layer-4"><div class="layer-title">元数据与事件分开<span class="coarse">第 4 层</span></div>
     <p>格式版本、cwd、血统、seed 边界是「存储关注点」，放 <code>SessionHeader</code>，不进事件日志、不进派生历史。</p></div>
-  <div class="layer"><div class="layer-title">版本不符就拒绝<span class="coarse">第 5 层</span></div>
+  <div class="layer" data-detail="layer-5"><div class="layer-title">版本不符就拒绝<span class="coarse">第 5 层</span></div>
     <p>读不懂就拒绝（<code>SessionFormatUnsupportedError</code>），明确「更新 harness 打开它」或「无升级路径」，绝不猜。</p></div>
 </div>
 
@@ -86,12 +86,12 @@ flowchart TD
 <table>
 <thead><tr><th>字段</th><th>含义</th></tr></thead>
 <tbody>
-<tr><td><code>version</code></td><td>磁盘格式版本（由 <code>SESSION_FORMAT_VERSION</code> 盖章；后端拒绝任何其它版本）</td></tr>
-<tr><td><code>id</code> / <code>createdAt</code></td><td>会话 id / 创建时间</td></tr>
-<tr><td><code>cwd</code></td><td>创建时的绝对工作目录</td></tr>
-<tr><td><code>parentSession</code> / <code>seedLength</code></td><td>fork 血统 / 继承的种子事件数（区分父历史与子工作）</td></tr>
-<tr><td><code>delegationDepth</code></td><td>委托深度（子代理 = 父 + 1），持久化让递归预算能跨重启</td></tr>
-<tr><td><code>agentPreset</code></td><td>组合此会话的 agent preset id（决定工具与提示词，必须随会话持久化）</td></tr>
+<tr data-detail="row-version"><td><code>version</code></td><td>磁盘格式版本（由 <code>SESSION_FORMAT_VERSION</code> 盖章；后端拒绝任何其它版本）</td></tr>
+<tr data-detail="row-id / createdAt"><td><code>id</code> / <code>createdAt</code></td><td>会话 id / 创建时间</td></tr>
+<tr data-detail="row-cwd"><td><code>cwd</code></td><td>创建时的绝对工作目录</td></tr>
+<tr data-detail="row-parentSession / seedLength"><td><code>parentSession</code> / <code>seedLength</code></td><td>fork 血统 / 继承的种子事件数（区分父历史与子工作）</td></tr>
+<tr data-detail="row-delegationDepth"><td><code>delegationDepth</code></td><td>委托深度（子代理 = 父 + 1），持久化让递归预算能跨重启</td></tr>
+<tr data-detail="row-agentPreset"><td><code>agentPreset</code></td><td>组合此会话的 agent preset id（决定工具与提示词，必须随会话持久化）</td></tr>
 </tbody>
 </table>
 
@@ -99,19 +99,19 @@ flowchart TD
 <table>
 <thead><tr><th>后端</th><th>做法</th><th>特点</th></tr></thead>
 <tbody>
-<tr><td><code>jsonl</code></td><td>每会话一个追加型逻辑 JSONL，默认存成「校验和 + Zstandard 帧」</td><td>崩溃安全原子写、中断回合恢复、read/replay 路径</td></tr>
-<tr><td><code>sqlite</code></td><td><code>node:sqlite</code>，一个事件一行</td><td>字段 <code>(session_id, seq, type, time, data, source_event_seqs, surface_op)</code> 1:1 映射事件，无平行 schema</td></tr>
+<tr data-detail="row-jsonl"><td><code>jsonl</code></td><td>每会话一个追加型逻辑 JSONL，默认存成「校验和 + Zstandard 帧」</td><td>崩溃安全原子写、中断回合恢复、read/replay 路径</td></tr>
+<tr data-detail="row-sqlite"><td><code>sqlite</code></td><td><code>node:sqlite</code>，一个事件一行</td><td>字段 <code>(session_id, seq, type, time, data, source_event_seqs, surface_op)</code> 1:1 映射事件，无平行 schema</td></tr>
 </tbody>
 </table>
 
 <h2 id="terms">关键术语</h2>
 <dl>
-  <div class="term"><dt>SessionPersistence</dt><dd>抽象服务（<code>ctx.sessionPersistence</code>）：locate / create / append / prepare / load / inspect / readFrom / list，全走 <code>SessionEvent</code>。</dd></div>
-  <div class="term"><dt>flush</dt><dd>取消批处理等待、drain 到静止的显式检查点。</dd></div>
-  <div class="term"><dt>interrupted</dt><dd>崩溃恢复合成的回合结束原因；loop 从不发。</dd></div>
-  <div class="term"><dt>SessionFormatUnsupportedError</dt><dd>「读不懂」而非「损坏」：版本超前/落后、未知必读事件类型（除非 <code>ignorable</code>）。</dd></div>
-  <div class="term"><dt>revision</dt><dd>后端拥有的不透明令牌，标识「一个源 + 一个修订」，追加或修复时事务性变化；调用方只做相等比较。</dd></div>
-  <div class="term"><dt>SessionLocation</dt><dd><code>locate()</code> 返回的 per-session 产物路径——是位置提示，不是授权令牌。</dd></div>
+  <div class="term" data-detail="term-SessionPersistence"><dt>SessionPersistence</dt><dd>抽象服务（<code>ctx.sessionPersistence</code>）：locate / create / append / prepare / load / inspect / readFrom / list，全走 <code>SessionEvent</code>。</dd></div>
+  <div class="term" data-detail="term-flush"><dt>flush</dt><dd>取消批处理等待、drain 到静止的显式检查点。</dd></div>
+  <div class="term" data-detail="term-interrupted"><dt>interrupted</dt><dd>崩溃恢复合成的回合结束原因；loop 从不发。</dd></div>
+  <div class="term" data-detail="term-SessionFormatUnsupportedError"><dt>SessionFormatUnsupportedError</dt><dd>「读不懂」而非「损坏」：版本超前/落后、未知必读事件类型（除非 <code>ignorable</code>）。</dd></div>
+  <div class="term" data-detail="term-revision"><dt>revision</dt><dd>后端拥有的不透明令牌，标识「一个源 + 一个修订」，追加或修复时事务性变化；调用方只做相等比较。</dd></div>
+  <div class="term" data-detail="term-SessionLocation"><dt>SessionLocation</dt><dd><code>locate()</code> 返回的 per-session 产物路径——是位置提示，不是授权令牌。</dd></div>
 </dl>
 
 <h2 id="relations">和谁协作</h2>
@@ -131,5 +131,7 @@ flowchart TD
 <script src="../assets/nav.js"></script>
 <script src="../assets/mermaid.min.js"></script>
 <script>mermaid.initialize({ startOnLoad: true, theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'default', securityLevel: 'strict' });</script>
+<script src="../assets/details/persistence.js"></script>
+<script src="../assets/detail.js"></script>
 </body>
 </html>
