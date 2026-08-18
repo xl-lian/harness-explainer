@@ -33,20 +33,72 @@
   document.body.appendChild(overlay);
 
   var activeEl = null;
-  var WIDE = function () { return matchMedia('(min-width: 1200px)').matches; };
+  var WIDE = function () { return matchMedia('(min-width: 1080px)').matches; };
 
   function placeholder() {
     title.textContent = '详情';
     body.innerHTML = '<div class="dp-empty">点击左侧带 › 标记的条目（分层、术语、事件行），<br>这里会显示对应的深入讲解、源码与流程图。</div>';
   }
 
+  // 详情 html 里大量图被写成一行，用 &lt;br/&gt; 当换行。
+  // innerHTML 之后变成字面量 "<br/>"，mermaid 不认它当语句分隔符，必须先还原成真正的换行。
+  function mermaidSource(node) {
+    // 不用 innerText：它会按 CSS white-space 折叠 pre 里的真换行。
+    var src = '';
+    (function walk(n) {
+      if (n.nodeType === 3) src += n.nodeValue;
+      else if (n.nodeName === 'BR') src += '\n';
+      else if (n.childNodes) for (var i = 0; i < n.childNodes.length; i++) walk(n.childNodes[i]);
+    })(node);
+    src = src.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    var out = '';
+    var inQuote = false;
+    for (var i = 0; i < src.length; ) {
+      var ch = src.charAt(i);
+      if (ch === '"' || ch === "'") { inQuote = !inQuote; out += ch; i++; continue; }
+      if (!inQuote && src.slice(i, i + 5).toLowerCase() === '<br/>') { out += '\n'; i += 5; continue; }
+      if (!inQuote && src.slice(i, i + 4).toLowerCase() === '<br>') { out += '\n'; i += 4; continue; }
+      out += ch; i++;
+    }
+    return out.replace(/\n[ \t]+\n/g, '\n').trim();
+  }
+
+  var mermaidSeq = 0;
   function renderDiagrams() {
     if (!window.mermaid) return;
     var nodes = body.querySelectorAll('pre.mermaid, .mermaid:not([data-processed])');
-    if (!nodes.length) return;
-    try {
-      window.mermaid.run({ nodes: Array.prototype.slice.call(nodes) }).catch(function () {});
-    } catch (e) { /* 渲染失败不影响文字内容 */ }
+    Array.prototype.forEach.call(nodes, function (node) {
+      var src = mermaidSource(node);
+      if (!src) return;
+      var id = 'dp-mmd-' + (++mermaidSeq);
+      var fail = function (err) {
+        var pre = document.createElement('pre');
+        pre.className = 'mermaid-error';
+        pre.textContent = '图表未能渲染' + (err && err.message ? '：' + err.message : '');
+        node.replaceWith(pre);
+      };
+      var ok = function (svg) {
+        var wrap = document.createElement('div');
+        wrap.className = 'mermaid mermaid-rendered';
+        wrap.innerHTML = svg;
+        node.replaceWith(wrap);
+      };
+      try {
+        var ret = window.mermaid.render(id, src);
+        if (ret && typeof ret.then === 'function') {
+          ret.then(function (out) { ok(out.svg || out); }).catch(fail);
+        } else if (ret && ret.svg) {
+          ok(ret.svg);
+        } else if (typeof ret === 'string') {
+          ok(ret);
+        }
+      } catch (err) {
+        // 旧版 mermaid.render(id, src, cb)
+        try {
+          window.mermaid.render(id, src, function (svg) { ok(svg); });
+        } catch (err2) { fail(err2 || err); }
+      }
+    });
   }
 
   function open(key, sourceEl) {
@@ -83,7 +135,7 @@
   document.addEventListener('keydown', function (ev) {
     if (ev.key === 'Escape') close();
   });
-  matchMedia('(min-width: 1200px)').addEventListener('change', function () {
+  matchMedia('(min-width: 1080px)').addEventListener('change', function () {
     overlay.classList.remove('show');
     if (!WIDE() && activeEl) overlay.classList.add('show');
   });
